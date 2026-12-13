@@ -1,0 +1,31 @@
+# braindrop — build plan & agent brief
+
+> This file is the handoff brief. Read it first, then execute.
+
+## Vision
+A zero-dependency CLI that scans any repo and generates `PROJECT.md` for AI agents:
+architecture + conventions + lessons + an **AI-era legal risk report** (dep licenses, model/dataset provenance, trademark check on project name).
+
+## v1 scope (target)
+1. Scanner: git signals, manifests, folder structure ✅ (v0.1 skeleton exists in src/index.js)
+2. License detection per dependency (npm registry metadata via fetch; PyPI later)
+3. Trademark sanity check for the repo's own name (GitHub search + USPTO TESS API)
+4. PROJECT.md generation from `templates/project-md.hbs`-style template (hand-rolled, no deps)
+5. Idempotent: re-running updates generated sections between markers
+
+## v2 ideas
+- Lessons section that agents append to (`<!-- LESSONS -->` marker block)
+- Model/dataset provenance detection (OLLAMA models dir refs, HF dataset URLs in code)
+- `--strict` mode → exit 1 on risky licenses / name collisions (CI integration)
+- Publish to npm as `braindrop`
+
+## Rules for building this repo
+- **Zero runtime dependencies** if possible (Node ≥20 has fetch; use node:test for tests)
+- ES modules, plain JS first — no build step
+- Commit after every working increment
+- Name check before we grow more on "braindrop" (npm/GitHub/USPTO collision scan = mission #1)
+
+## File map
+- `src/index.js` — CLI entry + scanner skeleton (v0.1: signals report only)
+- `src/lib/` — future modules: gitinfo, deps, licenses, trademark, generator
+- `templates/` — PROJECT.md template sections

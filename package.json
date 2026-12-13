@@ -1,0 +1,14 @@
+{
+  "name": "braindrop",
+  "version": "0.1.0",
+  "description": "Drop a brain into any repo — one command gives every AI agent a PROJECT.md: architecture, conventions, lessons + an AI-era legal risk report.",
+  "type": "module",
+  "bin": { "braindrop": "./src/index.js" },
+  "engines": { "node": ">=20" },
+  "scripts": {
+    "start": "node src/index.js",
+    "test": "node --test test/"
+  },
+  "keywords": ["ai-agents", "cli", "project-context", "license-audit"],
+  "license": "MIT"
+}
