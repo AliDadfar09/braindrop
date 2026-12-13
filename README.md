@@ -1,5 +1,8 @@
 # 🧠 braindrop
 
+[![CI](https://github.com/AliDadfar09/braindrop/actions/workflows/ci.yml/badge.svg)](https://github.com/AliDadfar09/braindrop/actions/workflows/ci.yml) [![npm version](https://img.shields.io/npm/v/braindrop.svg)](https://www.npmjs.com/package/braindrop)
+
+
 **Drop a brain into any repo.** One command scans your project and writes `PROJECT.md` — the file every AI agent (Claude Code, Codex, Cursor, OpenCode…) already reads — so agents stop flailing and start knowing *your* codebase.
 
 ```bash
@@ -25,6 +28,7 @@ Agents fail at projects for one reason: they don't know the repo. DESIGN.md fixe
 🚧 **v0.4** — built-in name clearance (`--check-name <name>`, auto-runs on `--write`): npm / GitHub-org / domain availability + USPTO pointer, rendered straight into PROJECT.md's risk section. `--strict` CI gate exits 1 on risk-level dependencies. Plus the v0.3 core: marker-block merging that preserves agent lessons and handwritten notes across re-runs. 33 tests green.
 
 ```bash
+npx braindrop --write        # drop a brain into the repo you're standing in
 node src/index.js [dir]        # human report
 node src/index.js --json       # machine-readable (CI-ready)
 npm test                       # node --test

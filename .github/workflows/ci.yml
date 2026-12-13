@@ -1,0 +1,23 @@
+name: CI
+
+on:
+  push: { branches: [main] }
+  pull_request: {}
+
+jobs:
+  test-audit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: "22" }
+
+      - name: Unit tests (node:test, zero deps)
+        run: npm test
+
+      - name: Dogfood — license audit + strict gate on braindrop itself
+        run: node src/index.js --strict
+
+      - name: Demo report — fixture repo with a real GPL dep
+        continue-on-error: true   # ffmpeg-static ships GPL binaries → expected 🔴 flag, demonstrates the tool
+        run: node src/index.js test/fixtures/demo-pkg
