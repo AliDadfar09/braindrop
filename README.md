@@ -22,7 +22,7 @@ Agents fail at projects for one reason: they don't know the repo. DESIGN.md fixe
 
 ## Status
 
-🚧 **v0.3** — `--write` generates/updates `PROJECT.md`: heuristic mining (languages, commit style, test framework), surgical marker-block merging that preserves agent lessons and handwritten notes, `--force` adoption of foreign files. npm license audit with risk flags included. 27 tests green.
+🚧 **v0.4** — built-in name clearance (`--check-name <name>`, auto-runs on `--write`): npm / GitHub-org / domain availability + USPTO pointer, rendered straight into PROJECT.md's risk section. `--strict` CI gate exits 1 on risk-level dependencies. Plus the v0.3 core: marker-block merging that preserves agent lessons and handwritten notes across re-runs. 33 tests green.
 
 ```bash
 node src/index.js [dir]        # human report

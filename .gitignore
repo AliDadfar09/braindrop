@@ -3,4 +3,3 @@ dist/
 *.log
 .env
 .DS_Store
-PROJECT.md   # generated output — regenerated each run, not committed by default

@@ -79,6 +79,11 @@ function buildSections(data) {
   }
   L.risk = riskLines.join("\n");
 
+  if (data.nameClearance) {
+    L.risk += `\n\n**Name clearance (${String(data.nameClearance.checkedAt).slice(0, 10)}, automated):**\n` + data.nameClearance.lines.map((l) => `- ${l}`).join("\n");
+    if (data.nameClearance.issues?.length) L.risk += "\n\n⚠ Issues:\n" + data.nameClearance.issues.map((i) => `- ${i}`).join("\n");
+  }
+
   L.lessons = [
     "> **How agents use this block:** append dated lessons below the line (gotchas, decisions,",
     "> corrections). braindrop preserves everything between these markers on every re-run.",

@@ -9,6 +9,7 @@ import { collectSignals, mineConventions } from "./lib/analyze.js";
 import { renderProjectMd, mergeProject, adoptProject, hasBraindropMarkers } from "./lib/generator.js";
 import { classifyLicense, ICONS } from "./lib/licenses.js";
 import { fetchAll } from "./lib/npmfetch.js";
+import { checkName } from "./lib/trademark.js";
 
 const args = process.argv.slice(2);
 const dirArg = args.find((a) => !a.startsWith("--"));
@@ -18,6 +19,17 @@ const forceAdopt = args.includes("--force");
 const ROOT = resolve(dirArg || ".");
 const name = basename(ROOT);
 const say = (s = "") => { if (!jsonMode) console.log(s); }; // stdout stays pure JSON in --json mode
+
+// --- standalone name clearance: braindrop --check-name [name] ---
+if (args.includes("--check-name")) {
+  const i2 = args.indexOf("--check-name");
+  const target = args[i2 + 1] && !args[i2 + 1].startsWith("--") ? args[i2 + 1] : name;
+  console.log(`\n⚖️  braindrop — name clearance for "${target}"`);
+  const c = await checkName(target);
+  for (const l of c.lines) console.log("  " + l.replace(/\*\*/g, ""));
+  console.log(c.issues.length ? "\n  Issues:\n" + c.issues.map((i) => "   • " + i).join("\n") : "\n  No blocking issues ✓");
+  process.exit(0);
+}
 
 function sh(cmd) {
   try { return execSync(cmd, { cwd: ROOT, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim(); }
@@ -83,10 +95,19 @@ if (jsonMode) {
   console.log("   (no table — unexpected; try --json for raw output)");
 }
 
+// --- strict CI gate: exit 1 on risk-level deps (works with or without --write) ---
+if (args.includes("--strict")) {
+  const risky = auditRows.filter((r) => r.level === "risk");
+  if (risky.length) say(`\n🚨 --strict: ${risky.length} risk-level dependency(ies): ${risky.map((r) => r.name).join(", ")}`);
+  process.exitCode = risky.length ? 1 : process.exitCode;
+}
+
 // --- PROJECT.md generation (--write) ---
 if (writeMode && !jsonMode) {
+  let nameClearance = null;
+  if (!args.includes("--no-trademark")) { try { nameClearance = await checkName(name); } catch {} }
   const conventions = mineConventions(isGit ? sh("git log -n 100 --format=%s", ROOT).split("\n").filter(Boolean) : [], sig.pkg);
-  const data = { signals: sig, conventions, auditRows, generatedAt: new Date().toISOString(), nameCheck: ex(join(ROOT, "docs/NAME-CHECK.md")) };
+  const data = { signals: sig, conventions, auditRows, generatedAt: new Date().toISOString(), nameCheck: ex(join(ROOT, "docs/NAME-CHECK.md")), nameClearance };
   const mdPath = join(ROOT, "PROJECT.md");
   let action;
   if (!ex(mdPath)) { writeFileSync(mdPath, renderProjectMd(data)); action = "created"; }

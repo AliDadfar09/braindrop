@@ -17,7 +17,7 @@ architecture + conventions + lessons + an **AI-era legal risk report** (dep lice
 - [x] #1 Name sanity check → docs/NAME-CHECK.md — verdict: KEEP (flag: USPTO 99308890 pending)
 - [x] #2 License detection → src/lib/{licenses,deps,npmfetch}.js + tests — dogfooded: ffmpeg-static caught as GPL-3.0-or-later
 - [x] #3 PROJECT.md generator → src/lib/{analyze,generator}.js — heuristic mining (languages, commit style, test framework), surgical marker merging, lessons preservation, --force adoption
-- [ ] #4 Trademark check feature inside the tool itself
+- [x] #4 Name clearance → src/lib/trademark.js + --check-name + auto-run on --write + --strict CI gate
 
 ## v2 ideas
 - Lessons section that agents append to (`<!-- LESSONS -->` marker block)

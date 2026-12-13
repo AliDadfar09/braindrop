@@ -75,3 +75,9 @@ test("hasBraindropMarkers detects foreign files", () => {
   assert.equal(hasBraindropMarkers("# plain readme"), false);
   assert.equal(hasBraindropMarkers(renderProjectMd(data())), true);
 });
+
+test("risk section embeds automated name clearance when provided", () => {
+  const md = renderProjectMd({ ...data(), nameClearance: { checkedAt: "2026-12-13T00:00:00Z", overall: true, issues: [], lines: ["**npm**: `demo` — free ✓"] } });
+  assert.match(md, /Name clearance \(2026-12-13/);
+  assert.match(md, /free ✓/);
+});
