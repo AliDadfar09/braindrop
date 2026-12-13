@@ -15,7 +15,7 @@ architecture + conventions + lessons + an **AI-era legal risk report** (dep lice
 
 ## Mission status
 - [x] #1 Name sanity check → docs/NAME-CHECK.md — verdict: KEEP (flag: USPTO 99308890 pending)
-- [ ] #2 License detection module (src/lib/)
+- [x] #2 License detection → src/lib/{licenses,deps,npmfetch}.js + tests — dogfooded: ffmpeg-static caught as GPL-3.0-or-later
 - [ ] #3 PROJECT.md generator with idempotent marker blocks
 - [ ] #4 Trademark check feature inside the tool itself
 

@@ -22,7 +22,15 @@ Agents fail at projects for one reason: they don't know the repo. DESIGN.md fixe
 
 ## Status
 
-🚧 v0.1 — scanner skeleton (git signals + manifest detection). See [docs/PLAN.md](docs/PLAN.md) for the roadmap.
+🚧 **v0.2** — repo scanner + npm license audit with risk flags (copyleft, dual-licensed, AI-era traps like revenue caps & MaaS clauses). 15 tests green.
+
+```bash
+node src/index.js [dir]        # human report
+node src/index.js --json       # machine-readable (CI-ready)
+npm test                       # node --test
+```
+
+See [docs/PLAN.md](docs/PLAN.md) for the roadmap and [docs/NAME-CHECK.md](docs/NAME-CHECK.md) for our own name clearance audit.
 
 ## License
 
