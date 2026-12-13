@@ -3,13 +3,18 @@
 import { readdirSync, existsSync, readFileSync } from "node:fs";
 import { join, basename, resolve } from "node:path";
 import { execSync } from "node:child_process";
+import { writeFileSync, existsSync as ex } from "node:fs";
 import { extractDeps } from "./lib/deps.js";
+import { collectSignals, mineConventions } from "./lib/analyze.js";
+import { renderProjectMd, mergeProject, adoptProject, hasBraindropMarkers } from "./lib/generator.js";
 import { classifyLicense, ICONS } from "./lib/licenses.js";
 import { fetchAll } from "./lib/npmfetch.js";
 
 const args = process.argv.slice(2);
 const dirArg = args.find((a) => !a.startsWith("--"));
 const jsonMode = args.includes("--json");
+const writeMode = args.includes("--write") || args.includes("-w");
+const forceAdopt = args.includes("--force");
 const ROOT = resolve(dirArg || ".");
 const name = basename(ROOT);
 const say = (s = "") => { if (!jsonMode) console.log(s); }; // stdout stays pure JSON in --json mode
@@ -19,34 +24,19 @@ function sh(cmd) {
   catch { return ""; }
 }
 
-// --- signals ---
-const isGit = existsSync(join(ROOT, ".git"));
-let commits = "", branch = "", lastCommit = "";
-if (isGit) {
-  commits = sh("git rev-list --count HEAD");
-  branch = sh("git branch --show-current");
-  lastCommit = sh('git log -1 --format="%h %s (%cr)"');
-}
-const manifests = [
-  ["package.json", "npm"], ["pnpm-lock.yaml", "pnpm"], ["yarn.lock", "yarn"],
-  ["requirements.txt", "pip"], ["pyproject.toml", "python (poetry/pdm)"],
-  ["Cargo.toml", "cargo"], ["go.mod", "go modules"],
-].filter(([f]) => existsSync(join(ROOT, f)));
-const entries = readdirSync(ROOT).filter((e) => !e.startsWith(".") && e !== "node_modules");
+// --- signals (via lib/analyze) ---
+const sig = collectSignals(ROOT);
+const { isGit, commits, branch, lastCommit } = sig;
 
-say(`\n🧠 braindrop v0.2 — scanning "${name}"${dirArg ? ` (${ROOT})` : ""}\n`);
+say(`\n🧠 braindrop v0.3 — scanning "${name}"${dirArg ? ` (${ROOT})` : ""}\n`);
 say("📡 Detected signals:");
 say(`  git repo ......... ${isGit ? `yes (${commits} commits on '${branch}')` : "no"}`);
 if (lastCommit) say(`  last commit ...... ${lastCommit}`);
-say(`  manifests ........ ${manifests.length ? manifests.map((m) => m[1]).join(", ") : "none found"}`);
-say(`  top-level items .. ${entries.join(", ") || "(empty)"}`);
+say(`  manifests ........ ${sig.manifests.length ? sig.manifests.join(", ") : "none found"}`);
+say(`  top-level items .. ${sig.topLevel.map((e) => e.name).join(", ") || "(empty)"}`);
 
 // --- deps + license audit (npm for now) ---
-let deps = [];
-const pkgPath = join(ROOT, "package.json");
-if (existsSync(pkgPath)) {
-  try { deps = extractDeps(JSON.parse(readFileSync(pkgPath, "utf8"))); } catch {}
-}
+const deps = sig.pkg ? extractDeps(sig.pkg) : [];
 say(`\n📦 Dependencies ..... ${deps.length ? `${deps.length} declared` : "none declared ✓"}`);
 
 let auditRows = [];
@@ -86,12 +76,28 @@ if (jsonMode) {
   process.stdout.write(JSON.stringify({
     tool: "braindrop", version: "0.2.0",
     target: { name, path: ROOT },
-    signals: { isGit, commits, branch, manifests: manifests.map((m) => m[1]), topLevel: entries },
+    signals: { isGit, commits, branch, manifests: sig.manifests, topLevel: sig.topLevel.map((e) => e.name), languages: sig.languages, license: sig.license },
     deps: auditRows.length ? auditRows : deps,
   }, null, 2) + "\n");
 } else if (deps.length && !auditRows.length) {
   console.log("   (no table — unexpected; try --json for raw output)");
 }
 
-console.log = say === undefined ? console.log : console.log; // no-op keeps linters quiet
-say("\n⏭️  Next (v0.3+): PROJECT.md generation with idempotent marker blocks\n");
+// --- PROJECT.md generation (--write) ---
+if (writeMode && !jsonMode) {
+  const conventions = mineConventions(isGit ? sh("git log -n 100 --format=%s", ROOT).split("\n").filter(Boolean) : [], sig.pkg);
+  const data = { signals: sig, conventions, auditRows, generatedAt: new Date().toISOString(), nameCheck: ex(join(ROOT, "docs/NAME-CHECK.md")) };
+  const mdPath = join(ROOT, "PROJECT.md");
+  let action;
+  if (!ex(mdPath)) { writeFileSync(mdPath, renderProjectMd(data)); action = "created"; }
+  else {
+    const existing = readFileSync(mdPath, "utf8");
+    if (hasBraindropMarkers(existing)) { writeFileSync(mdPath, mergeProject(existing, data)); action = "updated (managed sections refreshed, lessons preserved)"; }
+    else if (forceAdopt) { writeFileSync(mdPath, adoptProject(existing, data)); action = "adopted existing file (--force: wrapped into notes section)"; }
+    else action = null; // refuse
+  }
+  if (action) say(`\n🧠 PROJECT.md ${action} → ${mdPath}`);
+  else { say(`\n⚠️  PROJECT.md exists but has no braindrop markers — left untouched. Re-run with --force to adopt it into a managed notes section.`); process.exitCode = 1; }
+}
+
+say("\n⏭️  Next (v0.4+): built-in trademark check + CI mode\n");

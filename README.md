@@ -22,7 +22,7 @@ Agents fail at projects for one reason: they don't know the repo. DESIGN.md fixe
 
 ## Status
 
-🚧 **v0.2** — repo scanner + npm license audit with risk flags (copyleft, dual-licensed, AI-era traps like revenue caps & MaaS clauses). 15 tests green.
+🚧 **v0.3** — `--write` generates/updates `PROJECT.md`: heuristic mining (languages, commit style, test framework), surgical marker-block merging that preserves agent lessons and handwritten notes, `--force` adoption of foreign files. npm license audit with risk flags included. 27 tests green.
 
 ```bash
 node src/index.js [dir]        # human report

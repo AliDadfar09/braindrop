@@ -1,0 +1,138 @@
+// braindrop · PROJECT.md rendering + idempotent marker-block merging. Pure functions.
+import { existsSync } from "node:fs";
+import { join } from "node:path";
+
+const start = (id) => `<!-- braindrop:start:${id} -->`;
+const end = (id) => `<!-- braindrop:end:${id} -->`;
+
+// preserve:true → re-runs keep whatever is between the markers (agent lessons, notes)
+export const SECTIONS = [
+  { id: "_meta", title: null },
+  { id: "overview" },
+  { id: "structure" },
+  { id: "commands" },
+  { id: "conventions" },
+  { id: "risk" },
+  { id: "lessons", preserve: true },
+];
+
+export function renderSection(id, body) {
+  return `${start(id)}\n${body.trimEnd()}\n${end(id)}`;
+}
+
+function buildSections(data) {
+  const s = data.signals;
+  const c = data.conventions || {};
+  const rows = data.auditRows || [];
+  const L = []; // section bodies by id
+
+  L._meta = [
+    `> Generated and maintained by **braindrop** · last run: ${data.generatedAt}`,
+    "> Managed sections live between `braindrop:start/end` markers. Re-running updates them;",
+    "> content you add inside the lessons block (or anywhere outside blocks) is never touched.",
+  ].join("\n");
+
+  L.overview = [
+    `# ${s.name}`, "",
+    s.pkg?.description ? `${s.pkg.description}` : "_No description declared._", "",
+    "| | |", "|---|---|",
+    `| Languages | ${(s.languages || []).map((l) => `${l.lang} (${l.files})`).join(", ") || "—"} |`,
+    `| License (this project) | ${s.license || "not detected"} |`,
+    s.isGit ? `| Git | branch \`${s.branch}\` · ${s.commits} commits |` : "| Git | not a git repo |",
+  ].join("\n");
+
+  L.structure = [
+    "Top-level layout (annotated):", "",
+    ...(s.topLevel || []).map((e) => `- **${e.name}**${e.purpose ? ` — ${e.purpose}` : ""}`),
+  ].join("\n");
+
+  const scripts = s.pkg?.scripts || {};
+  L.commands = [
+    "How to run / verify:", "",
+    ...Object.entries(scripts).map(([k, v]) => `- \`npm run ${k}\` → \`${v}\``),
+    ...(c.testFramework ? [`- Test framework: **${c.testFramework}**`] : []),
+  ].join("\n") || "- (no scripts declared)";
+
+  L.conventions = [
+    c.commitTotal != null && c.commitTotal > 0
+      ? `Commit style: ${c.conventionalPct >= 60 ? "conventional commits" : c.conventionalPct >= 25 ? "mixed conventional/plain messages" : "plain descriptive messages"} — ${c.conventionalPct}% of last ${c.commitTotal} use prefixes${c.topTypes?.length ? ` (top: ${c.topTypes.join(", ")})` : ""}.`
+      : "Commit style: no history available.",
+    "",
+    c.testFramework ? `Tests run via **${c.testFramework}**.` : "No test script declared — add one and agents will find it here.",
+  ].join("\n");
+
+  const riskLines = [];
+  if (!rows.length) {
+    riskLines.push("No declared dependencies ✓", "", "⚖️ AI-era checks: nothing to audit yet. Name clearance: see `docs/NAME-CHECK.md`." + (data.nameCheck ? "" : " (run braindrop --write in repo root to refresh.)"));
+  } else {
+    riskLines.push("| | Dependency | Version | License | Verdict |", "|---|---|---|---|---|");
+    const ICONS = { ok: "✅", watch: "🟡", risk: "🔴" };
+    for (const r of rows) {
+      if (!r.level) { riskLines.push(`| ❓ | ${r.name} | — | fetch failed | unknown |`); continue; }
+      const flagCodes = (r.flags || []).map((f) => `\`${f.code}\``).join(" ");
+      riskLines.push(`| ${ICONS[r.level]} | ${r.name} | ${r.version ?? "—"} | \`${String(r.licenseId ?? "?").slice(0, 28)}\` | ${r.label}${flagCodes ? ` — ${flagCodes}` : ""} |`);
+    }
+    const flagged = rows.filter((r) => r.level !== "ok");
+    riskLines.push("", flagged.length
+      ? `**${flagged.length}/${rows.length} deps carry flags.** Flags explain *why* (e.g. \`COPYLEFT_STRONG\` = AGPL network clause; \`REVENUE_THRESHOLD\` = Mistral-style cap). Full texts: run \`braindrop --json\`.`
+      : "All dependencies permissive ✓ — clean bill of health.");
+  }
+  L.risk = riskLines.join("\n");
+
+  L.lessons = [
+    "> **How agents use this block:** append dated lessons below the line (gotchas, decisions,",
+    "> corrections). braindrop preserves everything between these markers on every re-run.",
+    "> You may also write anywhere outside managed blocks — it is never touched.", "",
+    "<!-- agent-lessons: newest at bottom -->",
+  ].join("\n");
+
+  return L;
+}
+
+export function renderProjectMd(data) {
+  const sections = buildSections(data);
+  const parts = [`<!-- braindrop header (managed blocks below) -->`, ""];
+  for (const sec of SECTIONS) {
+    if (sec.id === "_meta") { parts.push(renderSection("_meta", sections._meta)); continue; }
+    parts.push(`## ${sec.id[0].toUpperCase() + sec.id.slice(1)}\n\n${renderSection(sec.id, sections[sec.id])}`);
+  }
+  return parts.join("\n\n") + "\n";
+}
+
+// Surgical merge: replace managed bodies in place; never touch unmanaged text.
+export function mergeProject(existing, data) {
+  const sections = buildSections(data);
+  let out = existing;
+  for (const sec of SECTIONS) {
+    const s = start(sec.id), e = end(sec.id);
+    const si = out.indexOf(s);
+    if (si === -1) continue; // missing → appended at end below
+    const ei = out.indexOf(e, si + s.length);
+    if (ei === -1) continue;
+    if (!sec.preserve) {
+      out = out.slice(0, si + s.length) + "\n" + sections[sec.id].trimEnd() + "\n" + out.slice(ei);
+    } // preserve: keep existing body as-is (agent lessons live here)
+  }
+  for (const sec of SECTIONS) {
+    if (out.includes(start(sec.id))) continue;
+    const heading = sec.id === "_meta" ? "" : `\n\n## ${sec.id[0].toUpperCase() + sec.id.slice(1)}\n`;
+    out += `${heading}\n${renderSection(sec.id, sections[sec.id])}`;
+  }
+  return out;
+}
+
+// --force adoption: wrap an existing non-braindrop file into a preserved 'notes' section.
+export function adoptProject(existingContent, data) {
+  const base = renderProjectMd(data);
+  // inject notes section (preserve:true) right before lessons block
+  const marker = start("lessons");
+  const idx = base.indexOf(marker);
+  const headingIdx = base.lastIndexOf("\n## ", idx === -1 ? undefined : idx);
+  const notesBlock = `\n\n## Notes\n\n${renderSection("notes", existingContent.trimEnd())}`;
+  if (idx !== -1 && headingIdx !== -1) return base.slice(0, headingIdx + 1) + notesBlock + "\n" + base.slice(headingIdx + 1);
+  return base + notesBlock + "\n";
+}
+
+export function hasBraindropMarkers(content) {
+  return typeof content === "string" && content.includes("<!-- braindrop:start:");
+}

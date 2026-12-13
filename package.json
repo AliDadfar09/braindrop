@@ -1,6 +1,6 @@
 {
   "name": "braindrop",
-  "version": "0.1.0",
+  "version": "0.3.0",
   "description": "Drop a brain into any repo — one command gives every AI agent a PROJECT.md: architecture, conventions, lessons + an AI-era legal risk report.",
   "type": "module",
   "bin": { "braindrop": "./src/index.js" },
