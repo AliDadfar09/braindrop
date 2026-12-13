@@ -13,6 +13,12 @@ architecture + conventions + lessons + an **AI-era legal risk report** (dep lice
 4. PROJECT.md generation from `templates/project-md.hbs`-style template (hand-rolled, no deps)
 5. Idempotent: re-running updates generated sections between markers
 
+## Mission status
+- [x] #1 Name sanity check → docs/NAME-CHECK.md — verdict: KEEP (flag: USPTO 99308890 pending)
+- [ ] #2 License detection module (src/lib/)
+- [ ] #3 PROJECT.md generator with idempotent marker blocks
+- [ ] #4 Trademark check feature inside the tool itself
+
 ## v2 ideas
 - Lessons section that agents append to (`<!-- LESSONS -->` marker block)
 - Model/dataset provenance detection (OLLAMA models dir refs, HF dataset URLs in code)
