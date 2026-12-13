@@ -18,6 +18,10 @@ const writeMode = args.includes("--write") || args.includes("-w");
 const forceAdopt = args.includes("--force");
 const ROOT = resolve(dirArg || ".");
 const name = basename(ROOT);
+// single source of truth for the banner — read at runtime, never hardcoded again
+let VERSION = "0.0.0";
+try { VERSION = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")).version; } catch {}
+
 const say = (s = "") => { if (!jsonMode) console.log(s); }; // stdout stays pure JSON in --json mode
 
 // --- standalone name clearance: braindrop --check-name [name] ---
@@ -40,7 +44,7 @@ function sh(cmd) {
 const sig = collectSignals(ROOT);
 const { isGit, commits, branch, lastCommit } = sig;
 
-say(`\n🧠 braindrop v0.3 — scanning "${name}"${dirArg ? ` (${ROOT})` : ""}\n`);
+say(`\n🧠 braindrop v${VERSION} — scanning "${name}"${dirArg ? ` (${ROOT})` : ""}\n`);
 say("📡 Detected signals:");
 say(`  git repo ......... ${isGit ? `yes (${commits} commits on '${branch}')` : "no"}`);
 if (lastCommit) say(`  last commit ...... ${lastCommit}`);
@@ -121,4 +125,4 @@ if (writeMode && !jsonMode) {
   else { say(`\n⚠️  PROJECT.md exists but has no braindrop markers — left untouched. Re-run with --force to adopt it into a managed notes section.`); process.exitCode = 1; }
 }
 
-say("\n⏭️  Next (v0.4+): built-in trademark check + CI mode\n");
+say("\n💡 --check-name <name> audits a name · --strict gates CI on risky deps · re-run --write anytime — lessons survive\n");
