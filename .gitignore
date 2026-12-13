@@ -3,3 +3,4 @@ dist/
 *.log
 .env
 .DS_Store
+.npmrc   # may hold a one-shot publish token — never commit it

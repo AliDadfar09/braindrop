@@ -3,7 +3,7 @@
 
 
 <!-- braindrop:start:_meta -->
-> Generated and maintained by **braindrop** · last run: 2026-12-13T19:30:27.578Z
+> Generated and maintained by **braindrop** · last run: 2026-12-13T20:24:32.192Z
 > Managed sections live between `braindrop:start/end` markers. Re-running updates them;
 > content you add inside the lessons block (or anywhere outside blocks) is never touched.
 <!-- braindrop:end:_meta -->
@@ -17,9 +17,9 @@ Drop a brain into any repo — one command gives every AI agent a PROJECT.md: ar
 
 | | |
 |---|---|
-| Languages | JavaScript (12), Markdown (4), JSON (data) (2) |
+| Languages | JavaScript (12), Markdown (4), JSON (data) (2), YAML (config) (1) |
 | License (this project) | MIT |
-| Git | branch `main` · 4 commits |
+| Git | branch `main` · 7 commits |
 <!-- braindrop:end:overview -->
 
 ## Structure
@@ -43,14 +43,14 @@ Top-level layout (annotated):
 How to run / verify:
 
 - `npm run start` → `node src/index.js`
-- `npm run test` → `node --test test/`
+- `npm run test` → `node --test test/*.test.js`
 - Test framework: **node:test (built-in runner)**
 <!-- braindrop:end:commands -->
 
 ## Conventions
 
 <!-- braindrop:start:conventions -->
-Commit style: conventional commits — 75% of last 4 use prefixes (top: feat×2, docs×1).
+Commit style: conventional commits — 86% of last 7 use prefixes (top: feat×3, fix×1, ci×1, docs×1).
 
 Tests run via **node:test (built-in runner)**.
 <!-- braindrop:end:conventions -->
@@ -63,12 +63,15 @@ No declared dependencies ✓
 ⚖️ AI-era checks: nothing to audit yet. Name clearance: see `docs/NAME-CHECK.md`.
 
 **Name clearance (2026-12-13, automated):**
-- **npm**: `braindrop` — free ✓
+- **npm**: `braindrop` — taken ⚠
 - **GitHub org**: `braindrop` — free ✓
 - **braindrop.com**: taken ⚠ (since 1999-07-16)
 - **braindrop.io**: free ✓
 - **braindrop.dev**: taken ⚠ (since 2025-11-23)
 - **USPTO** (manual): [Justia search](https://trademarks.justia.com/search?q=braindrop) — scan classes 9/35/42 for live marks
+
+⚠ Issues:
+- npm name "braindrop" is taken — scope it (@you/braindrop) or rename
 <!-- braindrop:end:risk -->
 
 ## Lessons
