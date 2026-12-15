@@ -1,6 +1,6 @@
 {
   "name": "braindrop",
-  "version": "0.5.0",
+  "version": "1.0.0",
   "description": "Drop a brain into any repo \u2014 one command gives every AI agent a PROJECT.md: architecture, conventions, lessons + an AI-era legal risk report.",
   "type": "module",
   "bin": {

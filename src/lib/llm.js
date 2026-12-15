@@ -3,6 +3,14 @@
 
 const KEY_RE = /^\s*(?:export\s+)?(ANTHROPIC_API_KEY|OPENAI_API_KEY|BRAINDROP_API_KEY)\s*=/;
 
+// Real-world catch: repos ship .env files with ANTHROPIC_API_KEY=*** placeholders.
+// Detect them and fall through to the next source instead of burning an API call on a fake key.
+export function looksLikePlaceholder(v) {
+  const t = String(v ?? "").trim();
+  if (!t) return true; // empty is the ultimate placeholder — resolveKey's `key &&` guard agrees, this makes the unit total
+  return /^\*+$/.test(t) || /^(x{5,}|\.\.\.?)$/.test(t) || /(your[-_]?key|changeme|(\.{3}|…)$)/i.test(t);
+}
+
 export function parseEnvLines(text) { // pure: "K=V" lines (comments/# ignored); returns flat map
   const out = {};
   for (const line of String(text).split(/\r?\n/)) {
@@ -17,9 +25,10 @@ export function parseEnvLines(text) { // pure: "K=V" lines (comments/# ignored);
 
 // Key resolution order: BRAINDROP_API_KEY (explicit) → ANTHROPIC/OPENAI from env or the target repo's .env files.
 export function resolveKey(rootDir, env = process.env) {
-  const explicit = env.BRAINDROP_API_KEY || "";
-  if (explicit) return { key: explicit, source: "BRAINDROP_API_KEY", provider: explicit.startsWith("sk-ant") ? "anthropic" : "openai" };
-  for (const k of ["ANTHROPIC_API_KEY", "OPENAI_API_KEY"]) if (env[k]) return { key: env[k], source: `env ${k}`, provider: k === "ANTHROPIC_API_KEY" ? "anthropic" : "openai" };
+  const cand = [];
+  const add = (key, source, provider) => key && !looksLikePlaceholder(key) && cand.push({ key, source, provider });
+  if (env.BRAINDROP_API_KEY) add(env.BRAINDROP_API_KEY, "BRAINDROP_API_KEY", env.BRAINDROP_API_KEY.startsWith("sk-ant") ? "anthropic" : "openai");
+  for (const k of ["ANTHROPIC_API_KEY", "OPENAI_API_KEY"]) if (env[k]) add(env[k], `env ${k}`, k === "ANTHROPIC_API_KEY" ? "anthropic" : "openai");
   const files = [".env.local", ".env.production", ".env"];
   try {
     const fsMod = globalThis.process?.getBuiltinModule ? process.getBuiltinModule("node:fs") : null; // never throws in node:test
@@ -28,11 +37,11 @@ export function resolveKey(rootDir, env = process.env) {
       try {
         if (!fsMod.existsSync(p)) continue;
         const parsed = parseEnvLines(fsMod.readFileSync(p, "utf8"));
-        for (const k of ["ANTHROPIC_API_KEY", "OPENAI_API_KEY"]) if (parsed[k]) return { key: parsed[k], source: `${p.split("/").pop()} ${k}`, provider: k === "ANTHROPIC_API_KEY" ? "anthropic" : "openai" };
+        for (const k of ["ANTHROPIC_API_KEY", "OPENAI_API_KEY"]) if (parsed[k]) add(parsed[k], `${p.split("/").pop()} ${k}`, k === "ANTHROPIC_API_KEY" ? "anthropic" : "openai");
       } catch {}
     }
   } catch {}
-  return null;
+  return cand[0] || null; // first non-placeholder candidate, or nothing usable anywhere
 }
 
 export function buildPrompt(data = {}) {
@@ -66,7 +75,7 @@ export function pickProvider(env = process.env) { // legacy/simple path (env onl
 
 export async function callLLM(prompt, env = process.env, opts = {}) { // opts.rootDir enables .env discovery; opts.model overrides
   const resolved = resolveKey(opts.rootDir || ".", env);
-  if (!resolved) return { ok: false, reason: "no-key", hint: "set BRAINDROP_API_KEY / ANTHROPIC_API_KEY / OPENAI_API_KEY (or put one in the repo's .env.local), model override: --model or BRAINDROP_LLM_MODEL" };
+  if (!resolved) return { ok: false, reason: "no-key", hint: "no usable key found — set BRAINDROP_API_KEY / ANTHROPIC_API_KEY / OPENAI_API_KEY, or put a real one in the repo's .env.local (placeholders like *** are skipped)" };
   const isAnthropic = resolved.provider === "anthropic" || (resolved.provider == null && resolved.key.startsWith("sk-ant"));
   const p = { provider: isAnthropic ? "anthropic" : "openai", key: resolved.key, source: resolved.source, model: opts.model || env.BRAINDROP_LLM_MODEL || (isAnthropic ? "claude-sonnet-4-5" : "gpt-5-mini") };
   try {
@@ -82,6 +91,7 @@ export async function callLLM(prompt, env = process.env, opts = {}) { // opts.ro
     }
     return { ok: true, provider: p.provider, model: p.model, text: String(text).trim() };
   } catch (err) {
-    return { ok: false, reason: "api-error", error: String(err.message || err).slice(0, 200), hint: "override the model with BRAINDROP_LLM_MODEL" };
+    const msg = String(err.message || err);
+    return { ok: false, reason: "api-error", error: msg.slice(0, 200), hint: /invalid x-api-key|unauthorized|401/i.test(msg) ? "the provider rejected the key — it may be a placeholder or lack API access (check .env.local)" : "override the model with BRAINDROP_LLM_MODEL" };
   }
 }

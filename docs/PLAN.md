@@ -25,6 +25,7 @@ architecture + conventions + lessons + an **AI-era legal risk report** (dep lice
 ## Field reports (real-repo dogfooding)
 - openhop-mac — no git/manifests: honest thin output ✓ (gap noted: non-npm manifests unparsed)
 - ATS (88 commits, 36 deps) — found MIT-0 false positive, dual-license over-flagging, npm case-sensitivity miss → all fixed in v0.4.2
+- v1.0 live test on ATS `--llm`: full pipeline verified end-to-end — discovery → prompt → API call. The repo's `.env.local` held a literal `ANTHROPIC_API_KEY=***` placeholder, so the provider rejected it gracefully → added looksLikePlaceholder guard + fall-through key resolution (73 tests)
 - v0.5 dogfood: numpy PEP-639 AND-compound flagged wrongly → compound classifier; crates.io license field moved to version entries → fallback fetcher; both repos now get hints (Python files, no manifests)
 
 ## v2 ideas

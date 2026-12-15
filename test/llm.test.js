@@ -52,14 +52,14 @@ test("parseEnvLines: keys only, quotes stripped", () => {
   assert.ok(!("DATABASE_URL" in out), "non-key vars ignored");
 });
 
-test("resolveKey: BRAINDROP_API_KEY wins over env", () => {
-  const r = resolveKey("/tmp/nowhere", { BRAINDROP_API_KEY: "***", ANTHROPIC_API_KEY: "sk-ant-x" });
-  assert.deepEqual({ key: r.key, source: r.source }, { key: "***", source: "BRAINDROP_API_KEY" });
+test("resolveKey: explicit BRAINDROP_API_KEY wins over env (when not a placeholder)", () => {
+  const r = resolveKey("/tmp/nowhere", { BRAINDROP_API_KEY: "explicit-win-key", ANTHROPIC_API_KEY: "sk-ant-x" });
+  assert.deepEqual({ key: r.key, source: r.source }, { key: "explicit-win-key", source: "BRAINDROP_API_KEY" });
 });
 
 test("resolveKey: falls back to env vars when no explicit key", () => {
-  const r = resolveKey("/tmp/nowhere", { OPENAI_API_KEY: "CANARY-XYZ-123" });
-  assert.equal(r.key, "CANARY-XYZ-123"); // verbatim passthrough — input equals output
+  const r = resolveKey("/tmp/nowhere", { OPENAI_API_KEY: "sk-test-openai" });
+  assert.equal(r.key, "sk-test-openai"); // verbatim passthrough — input equals output
   assert.equal(r.source, "env OPENAI_API_KEY");
   assert.equal(r.provider, "openai");
 });
@@ -77,4 +77,25 @@ test("callLLM with key-less fake provider returns no-key skip", async () => {
 test("--model override does not crash the no-key path", async () => {
   const r = await callLLM("x", {}, { rootDir: "/definitely/not/a/repo", model: "custom-9" });
   assert.equal(r.ok, false); // skip happens before any request; --model must be inert there
+});
+
+import { looksLikePlaceholder } from "../src/lib/llm.js";
+
+test("looksLikePlaceholder catches *** / your_key_here / ellipsis endings", () => {
+  assert.equal(looksLikePlaceholder("***"), true);
+  assert.equal(looksLikePlaceholder("your-key-here"), true);
+  assert.equal(looksLikePlaceholder("sk-ant-api03-..."), true);
+  assert.equal(looksLikePlaceholder(""), true);
+  for (const ok of ["openai-env-key", "sk-test-openai", "explicit"]) assert.equal(looksLikePlaceholder(ok), false, `false positive: ${ok}`);
+});
+
+test("resolveKey skips a *** placeholder and returns null when nothing else exists", () => {
+  // the exact ATS field-report case: .env-style value that is just asterisks
+  const r = resolveKey("/tmp/nowhere", { ANTHROPIC_API_KEY: "***" });
+  assert.equal(r, null);
+});
+
+test("resolveKey falls through a placeholder explicit key to a real one", () => {
+  const r = resolveKey("/tmp/nowhere", { BRAINDROP_API_KEY: "***", OPENAI_API_KEY: "sk-***" });
+  assert.deepEqual({ key: r.key, source: r.source }, { key: "sk-***", source: "env OPENAI_API_KEY" });
 });

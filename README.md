@@ -2,6 +2,8 @@
 
 [![CI](https://github.com/AliDadfar09/braindrop/actions/workflows/ci.yml/badge.svg)](https://github.com/AliDadfar09/braindrop/actions/workflows/ci.yml) [![npm version](https://img.shields.io/npm/v/braindrop.svg)](https://www.npmjs.com/package/braindrop)
 
+![braindrop demo — scanning a repo with a GPL dep](assets/demo.gif)
+
 
 **Drop a brain into any repo.** One command scans your project and writes `PROJECT.md` — the file every AI agent (Claude Code, Codex, Cursor, OpenCode…) already reads — so agents stop flailing and start knowing *your* codebase.
 
@@ -25,13 +27,19 @@ Agents fail at projects for one reason: they don't know the repo. DESIGN.md fixe
 
 ## Status
 
-🚧 **v0.5** — multi-ecosystem license audit: npm + PyPI (classifiers → PEP 639 expressions incl. AND-compounds) + crates.io (version-endpoint fallback for API drift). README description fallback, generated-artifact dir annotation, structure truncation, a hints engine that flags languages without dep manifests, and an optional `--llm` narrative pass (Anthropic/OpenAI via env keys — no key means a graceful skip) writing an Analysis section into PROJECT.md. 64 tests green.
+✅ **v1.0 — stable.** Multi-ecosystem license audit (npm + PyPI + crates.io: copyleft tiers, dual-license resolution,
+AI-era traps like revenue caps & MaaS clauses), name clearance with case-insensitive npm matching, an optional `--llm`
+narrative Analysis pass (key from env, the repo's `.env.local`, or `BRAINDROP_API_KEY` — placeholder detection included),
+a hints engine for language/manifest gaps, and idempotent marker-block merging that preserves agent lessons across re-runs.
+73 tests green; CI runs the audit on itself.
 
 ```bash
-npx braindrop --write        # drop a brain into the repo you're standing in
+npx braindrop --write          # drop a brain into the repo you're standing in
+npx braindrop --check-name X   # audit any project/product name before building on it
 node src/index.js [dir]        # human report
 node src/index.js --json       # machine-readable (CI-ready)
 npm test                       # node --test
+node src/index.js --strict     # CI gate: exit 1 on risk-level deps
 ```
 
 See [docs/PLAN.md](docs/PLAN.md) for the roadmap and [docs/NAME-CHECK.md](docs/NAME-CHECK.md) for our own name clearance audit.
