@@ -19,9 +19,13 @@ architecture + conventions + lessons + an **AI-era legal risk report** (dep lice
 - [x] #3 PROJECT.md generator → src/lib/{analyze,generator}.js — heuristic mining (languages, commit style, test framework), surgical marker merging, lessons preservation, --force adoption
 - [x] #4 Name clearance → src/lib/trademark.js + --check-name + auto-run on --write + --strict CI gate
 
+- [x] #5 Multi-ecosystem audit → manifests.js/pypi.js/crates.js: pyproject+requirements+Cargo parsing, PyPI classifier→PEP639 chain with AND-compounds, crates.io version-endpoint fallback
+- [x] #6 LLM narrative pass (--llm) → llm.js pure buildPrompt + Anthropic/OpenAI fetch; optional Analysis section (merge keeps block without fresh output); hints engine for language/manifest gaps
+
 ## Field reports (real-repo dogfooding)
 - openhop-mac — no git/manifests: honest thin output ✓ (gap noted: non-npm manifests unparsed)
 - ATS (88 commits, 36 deps) — found MIT-0 false positive, dual-license over-flagging, npm case-sensitivity miss → all fixed in v0.4.2
+- v0.5 dogfood: numpy PEP-639 AND-compound flagged wrongly → compound classifier; crates.io license field moved to version entries → fallback fetcher; both repos now get hints (Python files, no manifests)
 
 ## v2 ideas
 - Lessons section that agents append to (`<!-- LESSONS -->` marker block)

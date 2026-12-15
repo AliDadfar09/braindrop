@@ -1,14 +1,17 @@
 #!/usr/bin/env node
-// braindrop v0.2 — scanner + license audit
+// braindrop · scanner + license audit (npm/pypi/cargo) + optional LLM narrative pass
 import { readdirSync, existsSync, readFileSync } from "node:fs";
 import { join, basename, resolve } from "node:path";
 import { execSync } from "node:child_process";
 import { writeFileSync, existsSync as ex } from "node:fs";
-import { extractDeps } from "./lib/deps.js";
+import { collectEcosystemDeps } from "./lib/manifests.js";
+import { fetchLicense, fetchAllWith } from "./lib/npmfetch.js";
+import { fetchPyPi } from "./lib/pypi.js";
+import { fetchCrate } from "./lib/crates.js";
+import { buildPrompt, callLLM } from "./lib/llm.js";
 import { collectSignals, mineConventions } from "./lib/analyze.js";
 import { renderProjectMd, mergeProject, adoptProject, hasBraindropMarkers } from "./lib/generator.js";
 import { classifyLicense, ICONS } from "./lib/licenses.js";
-import { fetchAll } from "./lib/npmfetch.js";
 import { checkName } from "./lib/trademark.js";
 
 const args = process.argv.slice(2);
@@ -51,32 +54,41 @@ if (lastCommit) say(`  last commit ...... ${lastCommit}`);
 say(`  manifests ........ ${sig.manifests.length ? sig.manifests.join(", ") : "none found"}`);
 say(`  top-level items .. ${sig.topLevel.map((e) => e.name).join(", ") || "(empty)"}`);
 
-// --- deps + license audit (npm for now) ---
-const deps = sig.pkg ? extractDeps(sig.pkg) : [];
-say(`\n📦 Dependencies ..... ${deps.length ? `${deps.length} declared` : "none declared ✓"}`);
+// --- deps + license audit across ecosystems (npm / pypi / cargo) ---
+const fetchers = { npm: (n) => fetchLicense(n, AbortSignal.timeout(25_000)), pypi: fetchPyPi, cargo: fetchCrate };
+const ecosystems = collectEcosystemDeps(ROOT);
+const allDeps = ecosystems.flatMap((b) => b.deps.map((d) => ({ ...d, ecosystem: b.ecosystem })));
+const totalDeps = ecosystems.reduce((n, b) => n + b.deps.length, 0);
+say(`\n📦 Dependencies ..... ${totalDeps ? `${totalDeps} declared (${ecosystems.map((b) => `${b.ecosystem}: ${b.deps.length}`).join(", ")})` : "none declared ✓"}`);
 
 let auditRows = [];
-if (deps.length) {
-  say("⚖️  License audit — fetching from npm registry…");
-  const fetched = await fetchAll(deps.map((d) => d.name), {
-    onProgress: jsonMode ? undefined : (n, i, total) => process.stdout.write(`   [${i}/${total}] ${n}\n`),
-  });
-  auditRows = deps.map((d, idx) => {
-    const f = fetched[idx];
-    if (f.status !== "ok") return { ...d, fetch: f };
-    const cls = classifyLicense(f.licenseRaw);
-    return { ...d, version: f.version, licenseId: cls.id, level: cls.level, label: cls.label, flags: cls.flags, fetch: f };
-  });
+if (totalDeps) {
+  say("⚖️  License audit — fetching from registries…");
+  let done = 0;
+  for (const b of ecosystems) {
+    if (!b.deps.length) continue;
+    const fetched = await fetchAllWith(fetchers[b.ecosystem], b.deps.map((d) => d.name), {
+      concurrency: 4,
+      onProgress: jsonMode ? undefined : (n) => process.stdout.write(`   [${++done}/${totalDeps}] ${n}\n`),
+    });
+    auditRows.push(...b.deps.map((d, idx) => {
+      const f = fetched[idx];
+      if (!f || f.status !== "ok") return { ...d, ecosystem: b.ecosystem, fetch: f };
+      const cls = classifyLicense(f.licenseRaw);
+      return { ...d, ecosystem: b.ecosystem, version: f.version, licenseId: cls.id, level: cls.level, label: cls.label, flags: cls.flags, fetch: f };
+    }));
+  }
 
   if (!jsonMode) {
     console.log("");
     for (const r of auditRows) {
-      if (r.fetch.status !== "ok") {
-        console.log(`  ❓ ${r.name.padEnd(24)} fetch failed (${r.fetch.error || r.fetch.httpStatus || r.fetch.status})`);
+      const tag = r.ecosystem && r.ecosystem !== "npm" ? ` [${r.ecosystem}]` : "";
+      if (r.fetch?.status !== "ok") {
+        console.log(`  ❓ ${r.name.padEnd(24)} fetch failed (${r.fetch?.error || r.fetch?.httpStatus || r.fetch?.status})`);
         continue;
       }
       const lic = String(r.licenseId ?? "—").slice(0, 30).padEnd(31);
-      console.log(`  ${ICONS[r.level]} ${r.name.padEnd(24)} v${String(r.version).padEnd(9)} ${lic} ${r.label}`);
+      console.log(`  ${ICONS[r.level]} ${r.name.padEnd(24)} v${String(r.version).padEnd(9)} ${lic} ${r.label}${tag}`);
       for (const fl of r.flags) console.log(`       ↳ ⚠ ${fl.code}: ${fl.note}`);
     }
     const flagged = auditRows.filter((r) => r.level !== "ok");
@@ -90,12 +102,12 @@ if (deps.length) {
 
 if (jsonMode) {
   process.stdout.write(JSON.stringify({
-    tool: "braindrop", version: "0.2.0",
+    tool: "braindrop", version: VERSION,
     target: { name, path: ROOT },
-    signals: { isGit, commits, branch, manifests: sig.manifests, topLevel: sig.topLevel.map((e) => e.name), languages: sig.languages, license: sig.license },
-    deps: auditRows.length ? auditRows : deps,
+    signals: { isGit, commits, branch, description: sig.description ?? null, manifests: sig.manifests, topLevel: sig.topLevel.map((e) => e.name), languages: sig.languages, license: sig.license },
+    deps: auditRows.length ? auditRows : allDeps,
   }, null, 2) + "\n");
-} else if (deps.length && !auditRows.length) {
+} else if (totalDeps && !auditRows.length) {
   console.log("   (no table — unexpected; try --json for raw output)");
 }
 
@@ -111,7 +123,22 @@ if (writeMode && !jsonMode) {
   let nameClearance = null;
   if (!args.includes("--no-trademark")) { try { nameClearance = await checkName(name); } catch {} }
   const conventions = mineConventions(isGit ? sh("git log -n 100 --format=%s", ROOT).split("\n").filter(Boolean) : [], sig.pkg);
-  const data = { signals: sig, conventions, auditRows, generatedAt: new Date().toISOString(), nameCheck: ex(join(ROOT, "docs/NAME-CHECK.md")), nameClearance };
+
+  // hints: languages present but no manifest declaring their deps → agents/auditors are blind there
+  const langsPresent = new Set((sig.languages || []).map((l) => l.lang));
+  const ecoHave = new Set(ecosystems.map((b) => b.ecosystem));
+  const hints = [];
+  if (langsPresent.has("Python") && !ecoHave.has("pypi")) hints.push("Python files present but no pyproject.toml/requirements.txt found — declare deps so agents and license audits can see them.");
+  if ((langsPresent.has("Rust")) && !ecoHave.has("cargo")) hints.push("Rust files present but no Cargo.toml found at the repo root.");
+
+  let data = { signals: sig, conventions, auditRows, hints, generatedAt: new Date().toISOString(), nameCheck: ex(join(ROOT, "docs/NAME-CHECK.md")), nameClearance };
+
+  // optional LLM narrative pass (--llm): regenerates only when asked; merge keeps an existing block otherwise
+  if (args.includes("--llm")) {
+    const res = await callLLM(buildPrompt(data));
+    if (res.ok) { data.analysis = res.text; say(`\n✨ Analysis written by ${res.provider}/${res.model}`); }
+    else if (!jsonMode) say(res.reason === "no-key" ? `\n⏭️  --llm skipped — no API key. ${res.hint}` : `\n⚠️  --llm failed (${res.error}) — ${res.hint}`);
+  }
   const mdPath = join(ROOT, "PROJECT.md");
   let action;
   if (!ex(mdPath)) { writeFileSync(mdPath, renderProjectMd(data)); action = "created"; }
@@ -125,4 +152,4 @@ if (writeMode && !jsonMode) {
   else { say(`\n⚠️  PROJECT.md exists but has no braindrop markers — left untouched. Re-run with --force to adopt it into a managed notes section.`); process.exitCode = 1; }
 }
 
-say("\n💡 --check-name <name> audits a name · --strict gates CI on risky deps · re-run --write anytime — lessons survive\n");
+say("\n💡 --llm adds an AI narrative analysis · --check-name <name> audits names · --strict gates CI · re-run --write anytime — lessons survive\n");

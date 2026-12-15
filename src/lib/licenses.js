@@ -54,6 +54,18 @@ function classifySingle(id) {
   return { level: "watch", label: "custom / unrecognized license", flags: [{ code: "CUSTOM_LICENSE", note: "not a standard SPDX id — read the actual license" }] };
 }
 
+// One branch of an expression: handles "A AND B" compounds (comply with ALL parts → worst wins;
+// all-permissive stays clean) before delegating to single-id classification.
+function classifyBranch(id) {
+  if (/\s+AND\s+/i.test(id)) {
+    const subs = id.split(/\s+AND\s+/i).map((x) => classifySingle(x.trim()));
+    const worst = subs.reduce((a, b) => (LEVEL_RANK[b.level] > LEVEL_RANK[a.level] ? b : a), subs[0]);
+    if (worst.level === "ok") return { level: "ok", label: `compound expression — all parts permissive (${subs.map((x) => x.label).join(" + ")})`, flags: [] };
+    return { level: worst.level, label: `compound expression incl. ${worst.label.toLowerCase()}`, flags: [...worst.flags] };
+  }
+  return classifySingle(id);
+}
+
 export function classifyLicense(field) {
   const norm = normalizeLicenseField(field);
   if (!norm)
@@ -62,7 +74,7 @@ export function classifyLicense(field) {
   // dual licenses: "(MIT OR CC0-1.0)", "MIT OR Apache-2.0"
   const parts = norm.id.split(/\s+OR\s+/i).map((s) => s.replace(/[()]/g, "").trim()).filter(Boolean);
   if (parts.length > 1) {
-    const subs = parts.map(classifySingle);
+    const subs = parts.map(classifyBranch);
     // dual-licensed = the licensee picks which grant to follow; if ANY option is permissive, pick it.
     const permissive = subs.filter((x) => x.level === "ok");
     if (permissive.length)
@@ -72,7 +84,7 @@ export function classifyLicense(field) {
     return { id: norm.id, level: worst.level, label: `dual-licensed (${parts.join(" OR ")})`, flags: [...worst.flags] };
   }
 
-  const single = classifySingle(norm.id);
+  const single = classifyBranch(norm.id);
   const textFlags = flagAIera(norm.text || "");
   return { id: norm.id, ...single, flags: [...single.flags, ...textFlags] };
 }

@@ -25,7 +25,7 @@ Agents fail at projects for one reason: they don't know the repo. DESIGN.md fixe
 
 ## Status
 
-🚧 **v0.4.2** — built-in name clearance (`--check-name <name>`, auto-runs on `--write`): npm / GitHub-org / domain availability + USPTO pointer, rendered straight into PROJECT.md's risk section. `--strict` CI gate exits 1 on risk-level dependencies. v0.4.2 fixes three false positives found by real-world dogfooding: MIT-0 recognized as permissive, dual-licensed deps no longer inherit copyleft verdicts (you pick the permissive side), and npm name checks are now case-insensitive. 36 tests green.
+🚧 **v0.5** — multi-ecosystem license audit: npm + PyPI (classifiers → PEP 639 expressions incl. AND-compounds) + crates.io (version-endpoint fallback for API drift). README description fallback, generated-artifact dir annotation, structure truncation, a hints engine that flags languages without dep manifests, and an optional `--llm` narrative pass (Anthropic/OpenAI via env keys — no key means a graceful skip) writing an Analysis section into PROJECT.md. 64 tests green.
 
 ```bash
 npx braindrop --write        # drop a brain into the repo you're standing in

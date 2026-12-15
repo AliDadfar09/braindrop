@@ -12,6 +12,7 @@ export const SECTIONS = [
   { id: "structure" },
   { id: "commands" },
   { id: "conventions" },
+  { id: "analysis", optional: true }, // only rendered when data.analysis exists (--llm runs); merge keeps an existing block otherwise
   { id: "risk" },
   { id: "lessons", preserve: true },
 ];
@@ -30,20 +31,29 @@ function buildSections(data) {
     `> Generated and maintained by **braindrop** · last run: ${data.generatedAt}`,
     "> Managed sections live between `braindrop:start/end` markers. Re-running updates them;",
     "> content you add inside the lessons block (or anywhere outside blocks) is never touched.",
+    "> The Analysis section only changes on runs with `--llm`.",
   ].join("\n");
 
   L.overview = [
     `# ${s.name}`, "",
-    s.pkg?.description ? `${s.pkg.description}` : "_No description declared._", "",
+    s.description || "_No description declared — add one to the manifest or README lead paragraph._", "",
     "| | |", "|---|---|",
     `| Languages | ${(s.languages || []).map((l) => `${l.lang} (${l.files})`).join(", ") || "—"} |`,
     `| License (this project) | ${s.license || "not detected"} |`,
     s.isGit ? `| Git | branch \`${s.branch}\` · ${s.commits} commits |` : "| Git | not a git repo |",
   ].join("\n");
 
+  const entriesAll = s.topLevel || [];
+  const dirs = entriesAll.filter((e) => e.name.endsWith("/"));
+  const files = entriesAll.filter((e) => !e.name.endsWith("/"));
+  const CAP = 30;
+  let shown = [...dirs, ...files];
+  let truncNote = "";
+  if (shown.length > CAP) { shown = [...dirs, ...files.slice(0, Math.max(CAP - dirs.length, 5))]; truncNote = `\n_…and ${entriesAll.length - shown.length} more file(s) — run \`braindrop --json\` for the full listing._`; }
   L.structure = [
     "Top-level layout (annotated):", "",
-    ...(s.topLevel || []).map((e) => `- **${e.name}**${e.purpose ? ` — ${e.purpose}` : ""}`),
+    ...shown.map((e) => `- **${e.name}**${e.purpose ? ` — ${e.purpose}` : ""}`),
+    truncNote,
   ].join("\n");
 
   const scripts = s.pkg?.scripts || {};
@@ -59,6 +69,7 @@ function buildSections(data) {
       : "Commit style: no history available.",
     "",
     c.testFramework ? `Tests run via **${c.testFramework}**.` : "No test script declared — add one and agents will find it here.",
+    ...(data.hints?.length ? ["", "**Notes:**", ...data.hints.map((h) => `- ${h}`)] : []),
   ].join("\n");
 
   const riskLines = [];
@@ -84,6 +95,8 @@ function buildSections(data) {
     if (data.nameClearance.issues?.length) L.risk += "\n\n⚠ Issues:\n" + data.nameClearance.issues.map((i) => `- ${i}`).join("\n");
   }
 
+  if (data.analysis) L.analysis = String(data.analysis).trim();
+
   L.lessons = [
     "> **How agents use this block:** append dated lessons below the line (gotchas, decisions,",
     "> corrections). braindrop preserves everything between these markers on every re-run.",
@@ -98,6 +111,7 @@ export function renderProjectMd(data) {
   const sections = buildSections(data);
   const parts = [`<!-- braindrop header (managed blocks below) -->`, ""];
   for (const sec of SECTIONS) {
+    if (!sections[sec.id]) continue; // optional section with no body this run → omit entirely
     if (sec.id === "_meta") { parts.push(renderSection("_meta", sections._meta)); continue; }
     parts.push(`## ${sec.id[0].toUpperCase() + sec.id.slice(1)}\n\n${renderSection(sec.id, sections[sec.id])}`);
   }
@@ -109,6 +123,7 @@ export function mergeProject(existing, data) {
   const sections = buildSections(data);
   let out = existing;
   for (const sec of SECTIONS) {
+    if (!sections[sec.id]) continue; // optional section absent this run → keep whatever the file has between its markers
     const s = start(sec.id), e = end(sec.id);
     const si = out.indexOf(s);
     if (si === -1) continue; // missing → appended at end below
@@ -119,9 +134,15 @@ export function mergeProject(existing, data) {
     } // preserve: keep existing body as-is (agent lessons live here)
   }
   for (const sec of SECTIONS) {
-    if (out.includes(start(sec.id))) continue;
+    if (!sections[sec.id] || out.includes(start(sec.id))) continue;
     const heading = sec.id === "_meta" ? "" : `\n\n## ${sec.id[0].toUpperCase() + sec.id.slice(1)}\n`;
-    out += `${heading}\n${renderSection(sec.id, sections[sec.id])}`;
+    const block = `${heading}\n${renderSection(sec.id, sections[sec.id])}`;
+    // analysis belongs before Risk when that section exists (keeps canonical order); everything else appends at end
+    if (sec.id === "analysis") {
+      const riskIdx = out.indexOf("\n## Risk");
+      if (riskIdx !== -1) { out = out.slice(0, riskIdx + 1) + block.trimStart() + "\n" + out.slice(riskIdx + 1); continue; }
+    }
+    out += block;
   }
   return out;
 }

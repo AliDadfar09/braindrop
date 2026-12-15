@@ -1,0 +1,11 @@
+[project]
+name = "demo-app"
+version = "1.0.0"
+description = "Fixture for dogfooding braindrop's PyPI audit."
+dependencies = [
+  "requests>=2.28",
+  "flask[async]>=3.0",
+]
+
+[tool.poetry.group.dev.dependencies]
+pytest = "^8.0"

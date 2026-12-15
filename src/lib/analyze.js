@@ -12,11 +12,37 @@ const LANG_BY_EXT = {
 };
 
 const DIR_PURPOSE = {
-  src: "source code", lib: "library code", test: "tests", tests: "tests", __tests__: "tests",
+  src: "source code", lib: "library code", test: "tests", tests: "tests", __tests__: "tests", e2e: "end-to-end tests",
   docs: "documentation", bin: "executables", scripts: "scripts", templates: "templates",
   examples: "examples", example: "examples", dist: "build output (generated)", build: "build output (generated)",
   ".github": "GitHub config / CI workflows", public: "static assets", fixtures: "test fixtures",
+  app: "application code", components: "UI components", server: "server code", data: "data files",
 };
+
+// Pattern-based annotation for dirs the static map doesn't know — mostly generated artifacts.
+export function classifyDirName(name) {
+  const n = String(name).toLowerCase().replace(/\/+$/, "");
+  if (/^(test[-_]?results?|screenshots?|coverage|htmlcov|\.next|\.nuxt|out)$/.test(n)) return "generated output (artifacts)";
+  if (/(^|-)(output|artifacts?)($|-)|-(run|report)-\d{4}/.test(n)) return "generated output (timestamped run)";
+  if (/^(dist|build|target)$/.test(n)) return "build output (generated)";
+  return null;
+}
+
+// First meaningful paragraph of the README — fallback when package.json has no description.
+function readmeLead(root) {
+  for (const f of ["README.md", "readme.md", "README.rst", "README.txt"]) {
+    try {
+      const p = join(root, f);
+      if (!existsSync(p)) continue;
+      for (const para of readFileSync(p, "utf8").split(/\n\s*\n/)) {
+        const c = para.trim();
+        if (!c || c.startsWith("#") || c.startsWith("[!") || c.startsWith("<") || /^[-*>|`]/.test(c) || /^!\[/.test(c)) continue;
+        return c.replace(/<[^>]+>/g, "").replace(/\s+/g, " ").slice(0, 280);
+      }
+    } catch {}
+  }
+  return null;
+}
 
 const SKIP_DIRS = new Set(["node_modules", ".git", "dist", "build", "coverage", ".next", "__pycache__", "target"]);
 
@@ -71,14 +97,15 @@ export function collectSignals(root) {
   let topLevel = [];
   try {
     topLevel = readdirSync(root, { withFileTypes: true })
-      .filter((e) => !e.name.startsWith(".") && e.name !== "node_modules")
-      .map((e) => ({ name: e.name + (e.isDirectory() ? "/" : ""), purpose: DIR_PURPOSE[e.name] || null }));
+      .filter((e) => !e.name.startsWith(".") && e.name !== "node_modules" && e.name !== "tsconfig.tsbuildinfo")
+      .map((e) => ({ name: e.name + (e.isDirectory() ? "/" : ""), purpose: (e.isDirectory() ? DIR_PURPOSE[e.name] || classifyDirName(e.name) : null) }));
   } catch {}
 
   let pkg = null;
   try { if (existsSync(join(root, "package.json"))) pkg = JSON.parse(readFileSync(join(root, "package.json"), "utf8")); } catch {}
 
-  return { name: basename(root), root, isGit, commits, branch, lastCommit, manifests: manifests.map((m) => m[1]), topLevel, languages: countLanguages(root), license: detectLicense(root, pkg), pkg };
+  const description = (pkg && typeof pkg.description === "string" && pkg.description.trim()) || readmeLead(root);
+  return { name: basename(root), root, isGit, commits, branch, lastCommit, manifests: manifests.map((m) => m[1]), topLevel, languages: countLanguages(root), license: detectLicense(root, pkg), description, pkg };
 }
 
 // Pure: takes commit subjects + package.json. No fs, no git → fully testable.

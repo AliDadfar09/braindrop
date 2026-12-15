@@ -1,0 +1,10 @@
+[package]
+name = "demo-rs"
+version = "0.1.0"
+
+[dependencies]
+serde = { version = "1.0", features = ["derive"] }
+tokio = "1"
+
+[dev-dependencies]
+prettyplease = "0.2"

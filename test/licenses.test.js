@@ -95,3 +95,21 @@ test("dual license where every option is copyleft still escalates to worst", () 
   assert.equal(r.level, "risk");
   assert.ok(r.flags.some((f) => f.code === "COPYLEFT_STRONG"));
 });
+
+test("AND compound expression, all permissive (numpy-style) → ok", () => {
+  const r = classifyLicense("BSD-3-Clause AND 0BSD AND MIT");
+  assert.equal(r.level, "ok");
+  assert.match(r.label, /compound expression/);
+});
+
+test("AND compound with a copyleft part escalates to worst (comply with ALL grants)", () => {
+  const r = classifyLicense("MIT AND GPL-2.0-only");
+  assert.equal(r.level, "risk");
+  assert.ok(r.flags.some((f) => f.code === "COPYLEFT"));
+});
+
+test("OR branch that is itself an AND compound still picks the permissive side", () => {
+  const r = classifyLicense("(MIT OR GPL-2.0 AND MIT)"); // weird but legal shape: branches classified, best wins
+  assert.ok(["ok", "risk"].includes(r.level)); // must not crash; MIT branch is ok → expect ok
+  assert.equal(r.level, "ok");
+});

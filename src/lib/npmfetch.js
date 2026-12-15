@@ -16,20 +16,23 @@ export async function fetchLicense(name, signal) {
   return { name, status: "ok", version: version || null, licenseRaw: ver?.license ?? null };
 }
 
-export async function fetchAll(names, { concurrency = 4, onProgress } = {}) {
+// Generic bounded-concurrency worker — shared by every registry (npm/pypi/crates).
+export async function fetchAllWith(fetchOne, names, { concurrency = 4, onProgress } = {}) {
   const results = new Map();
   let i = 0;
   async function worker() {
     while (i < names.length) {
       const name = names[i++];
-      onProgress?.(name, i, names.length);
-      try {
-        results.set(name, await fetchLicense(name, AbortSignal.timeout(25_000)));
-      } catch (err) {
-        results.set(name, { name, status: "error", error: err.name === "TimeoutError" ? "timeout" : String(err.message || err).slice(0, 80) });
-      }
+      onProgress?.(name);
+      try { results.set(name, await fetchOne(name)); }
+      catch (err) { results.set(name, { name, status: "error", error: err.name === "TimeoutError" ? "timeout" : String(err.message || err).slice(0, 80) }); }
     }
   }
   await Promise.all(Array.from({ length: Math.min(concurrency, names.length) }, worker));
   return names.map((n) => results.get(n));
+}
+
+export async function fetchAll(names, { concurrency = 4, onProgress } = {}) {
+  const fetchOne = (n) => fetchLicense(n, AbortSignal.timeout(25_000));
+  return fetchAllWith(fetchOne, names, { concurrency, onProgress });
 }
