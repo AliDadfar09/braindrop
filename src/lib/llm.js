@@ -1,6 +1,40 @@
 // braindrop · optional LLM narrative pass (--llm). buildPrompt is pure (testable without network);
 // callLLM uses built-in fetch. No key → graceful skip, never a crash. Zero deps.
 
+const KEY_RE = /^\s*(?:export\s+)?(ANTHROPIC_API_KEY|OPENAI_API_KEY|BRAINDROP_API_KEY)\s*=/;
+
+export function parseEnvLines(text) { // pure: "K=V" lines (comments/# ignored); returns flat map
+  const out = {};
+  for (const line of String(text).split(/\r?\n/)) {
+    if (!KEY_RE.test(line.trim())) continue;
+    const i = line.indexOf("=");
+    let v = line.slice(i + 1).trim();
+    if (/^["'].*["']$/.test(v)) v = v.slice(1, -1); // strip surrounding quotes
+    out[line.trim().slice(0, i)] = v;
+  }
+  return out;
+}
+
+// Key resolution order: BRAINDROP_API_KEY (explicit) → ANTHROPIC/OPENAI from env or the target repo's .env files.
+export function resolveKey(rootDir, env = process.env) {
+  const explicit = env.BRAINDROP_API_KEY || "";
+  if (explicit) return { key: explicit, source: "BRAINDROP_API_KEY", provider: explicit.startsWith("sk-ant") ? "anthropic" : "openai" };
+  for (const k of ["ANTHROPIC_API_KEY", "OPENAI_API_KEY"]) if (env[k]) return { key: env[k], source: `env ${k}`, provider: k === "ANTHROPIC_API_KEY" ? "anthropic" : "openai" };
+  const files = [".env.local", ".env.production", ".env"];
+  try {
+    const fsMod = globalThis.process?.getBuiltinModule ? process.getBuiltinModule("node:fs") : null; // never throws in node:test
+    if (fsMod) for (const f of files) {
+      const p = `${rootDir}/${f}`.replace(/\/+$/, "");
+      try {
+        if (!fsMod.existsSync(p)) continue;
+        const parsed = parseEnvLines(fsMod.readFileSync(p, "utf8"));
+        for (const k of ["ANTHROPIC_API_KEY", "OPENAI_API_KEY"]) if (parsed[k]) return { key: parsed[k], source: `${p.split("/").pop()} ${k}`, provider: k === "ANTHROPIC_API_KEY" ? "anthropic" : "openai" };
+      } catch {}
+    }
+  } catch {}
+  return null;
+}
+
 export function buildPrompt(data = {}) {
   const s = data.signals || {};
   const lines = [];
@@ -24,15 +58,17 @@ export function buildPrompt(data = {}) {
   return lines.join("\n\n");
 }
 
-export function pickProvider(env = process.env) {
+export function pickProvider(env = process.env) { // legacy/simple path (env only) — kept for tests + direct use
   if (env.ANTHROPIC_API_KEY) return { provider: "anthropic", key: env.ANTHROPIC_API_KEY, model: env.BRAINDROP_LLM_MODEL || "claude-sonnet-4-5" };
   if (env.OPENAI_API_KEY) return { provider: "openai", key: env.OPENAI_API_KEY, model: env.BRAINDROP_LLM_MODEL || "gpt-5-mini" };
   return null;
 }
 
-export async function callLLM(prompt, env = process.env) {
-  const p = pickProvider(env);
-  if (!p) return { ok: false, reason: "no-key", hint: "set ANTHROPIC_API_KEY or OPENAI_API_KEY (model override: BRAINDROP_LLM_MODEL)" };
+export async function callLLM(prompt, env = process.env, opts = {}) { // opts.rootDir enables .env discovery; opts.model overrides
+  const resolved = resolveKey(opts.rootDir || ".", env);
+  if (!resolved) return { ok: false, reason: "no-key", hint: "set BRAINDROP_API_KEY / ANTHROPIC_API_KEY / OPENAI_API_KEY (or put one in the repo's .env.local), model override: --model or BRAINDROP_LLM_MODEL" };
+  const isAnthropic = resolved.provider === "anthropic" || (resolved.provider == null && resolved.key.startsWith("sk-ant"));
+  const p = { provider: isAnthropic ? "anthropic" : "openai", key: resolved.key, source: resolved.source, model: opts.model || env.BRAINDROP_LLM_MODEL || (isAnthropic ? "claude-sonnet-4-5" : "gpt-5-mini") };
   try {
     let text;
     if (p.provider === "anthropic") {

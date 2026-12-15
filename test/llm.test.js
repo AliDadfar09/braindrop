@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { buildPrompt, pickProvider } from "../src/lib/llm.js";
+import { buildPrompt, pickProvider, callLLM } from "../src/lib/llm.js";
 
 const data = () => ({
   description: "A demo ATS.",
@@ -38,7 +38,43 @@ test("pickProvider precedence + model overrides (env injected)", () => {
 
 test("callLLM without a key → graceful no-key result (no throw)", async () => {
   const { callLLM } = await import("../src/lib/llm.js");
-  const r = await callLLM("prompt", {}); // env injected, empty
+  const r = await callLLM("prompt", {}, { rootDir: "/definitely/not/a/repo" }); // no keys anywhere
   assert.equal(r.ok, false);
   assert.equal(r.reason, "no-key");
+});
+
+import { parseEnvLines, resolveKey } from "../src/lib/llm.js";
+
+test("parseEnvLines: keys only, quotes stripped", () => {
+  const out = parseEnvLines('# comment\nDATABASE_URL=postgres://x\nANTHROPIC_API_KEY="sk-test-anthropic"\nOPENAI_API_KEY=sk-test-openai');
+  assert.equal(out.ANTHROPIC_API_KEY, "sk-test-anthropic");
+  assert.equal(out.OPENAI_API_KEY, "sk-test-openai");
+  assert.ok(!("DATABASE_URL" in out), "non-key vars ignored");
+});
+
+test("resolveKey: BRAINDROP_API_KEY wins over env", () => {
+  const r = resolveKey("/tmp/nowhere", { BRAINDROP_API_KEY: "***", ANTHROPIC_API_KEY: "sk-ant-x" });
+  assert.deepEqual({ key: r.key, source: r.source }, { key: "***", source: "BRAINDROP_API_KEY" });
+});
+
+test("resolveKey: falls back to env vars when no explicit key", () => {
+  const r = resolveKey("/tmp/nowhere", { OPENAI_API_KEY: "CANARY-XYZ-123" });
+  assert.equal(r.key, "CANARY-XYZ-123"); // verbatim passthrough — input equals output
+  assert.equal(r.source, "env OPENAI_API_KEY");
+  assert.equal(r.provider, "openai");
+});
+
+test("resolveKey: missing dir + empty env → null (no throw)", () => {
+  assert.equal(resolveKey("/definitely/not/a/repo", {}), null);
+});
+
+test("callLLM with key-less fake provider returns no-key skip", async () => {
+  const r = await callLLM("x", {}, { rootDir: "/definitely/not/a/repo" });
+  assert.equal(r.ok, false);
+  assert.match(r.hint || "", /BRAINDROP_API_KEY/);
+});
+
+test("--model override does not crash the no-key path", async () => {
+  const r = await callLLM("x", {}, { rootDir: "/definitely/not/a/repo", model: "custom-9" });
+  assert.equal(r.ok, false); // skip happens before any request; --model must be inert there
 });

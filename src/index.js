@@ -19,6 +19,8 @@ const dirArg = args.find((a) => !a.startsWith("--"));
 const jsonMode = args.includes("--json");
 const writeMode = args.includes("--write") || args.includes("-w");
 const forceAdopt = args.includes("--force");
+const llmModelIdx = args.indexOf("--model");
+const llmModelArg = llmModelIdx !== -1 && args[llmModelIdx + 1] && !args[llmModelIdx + 1].startsWith("--") ? args[llmModelIdx + 1] : null;
 const ROOT = resolve(dirArg || ".");
 const name = basename(ROOT);
 // single source of truth for the banner — read at runtime, never hardcoded again
@@ -135,8 +137,8 @@ if (writeMode && !jsonMode) {
 
   // optional LLM narrative pass (--llm): regenerates only when asked; merge keeps an existing block otherwise
   if (args.includes("--llm")) {
-    const res = await callLLM(buildPrompt(data));
-    if (res.ok) { data.analysis = res.text; say(`\n✨ Analysis written by ${res.provider}/${res.model}`); }
+    const res = await callLLM(buildPrompt(data), process.env, { rootDir: ROOT, model: llmModelArg });
+    if (res.ok) { data.analysis = res.text; say(`\n✨ Analysis written by ${res.provider}/${res.model} — key from ${res.source}`); }
     else if (!jsonMode) say(res.reason === "no-key" ? `\n⏭️  --llm skipped — no API key. ${res.hint}` : `\n⚠️  --llm failed (${res.error}) — ${res.hint}`);
   }
   const mdPath = join(ROOT, "PROJECT.md");
@@ -152,4 +154,4 @@ if (writeMode && !jsonMode) {
   else { say(`\n⚠️  PROJECT.md exists but has no braindrop markers — left untouched. Re-run with --force to adopt it into a managed notes section.`); process.exitCode = 1; }
 }
 
-say("\n💡 --llm adds an AI narrative analysis · --check-name <name> audits names · --strict gates CI · re-run --write anytime — lessons survive\n");
+say("\n💡 --llm [--model X] writes a narrative Analysis (key: env, repo .env.local, or BRAINDROP_API_KEY) · --check-name audits names · --strict gates CI\n");
