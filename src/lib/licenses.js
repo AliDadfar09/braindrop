@@ -5,7 +5,7 @@
 
 const SAFE = new Set([
   "mit", "apache-2.0", "isc", "bsd-2-clause", "bsd-3-clause", "unlicense", "0bsd",
-  "cc0-1.0", "blueoak-1.0.0", "python-2.0", "wtfpl", "zlib", "artistic-2.0", "ms-pl",
+  "cc0-1.0", "mit-0", "blueoak-1.0.0", "python-2.0", "wtfpl", "zlib", "artistic-2.0", "ms-pl",
 ]);
 
 const LEVEL_RANK = { ok: 0, watch: 1, risk: 2 };
@@ -63,9 +63,13 @@ export function classifyLicense(field) {
   const parts = norm.id.split(/\s+OR\s+/i).map((s) => s.replace(/[()]/g, "").trim()).filter(Boolean);
   if (parts.length > 1) {
     const subs = parts.map(classifySingle);
+    // dual-licensed = the licensee picks which grant to follow; if ANY option is permissive, pick it.
+    const permissive = subs.filter((x) => x.level === "ok");
+    if (permissive.length)
+      return { id: norm.id, level: "ok", label: `dual-licensed (${parts.join(" OR ")}) — pick the permissive side`,
+               flags: [{ code: "DUAL_LICENSE", note: `comply with either grant; ${permissive.map((x) => x.label).join(", ")} carries no obligations beyond notice` }] };
     const worst = subs.reduce((a, b) => (LEVEL_RANK[b.level] > LEVEL_RANK[a.level] ? b : a), subs[0]);
-    const allOk = subs.every((s) => s.level === "ok");
-    return { id: norm.id, level: allOk ? "ok" : worst.level, label: `dual-licensed (${parts.join(" OR ")})`, flags: [...worst.flags] };
+    return { id: norm.id, level: worst.level, label: `dual-licensed (${parts.join(" OR ")})`, flags: [...worst.flags] };
   }
 
   const single = classifySingle(norm.id);

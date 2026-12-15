@@ -14,10 +14,18 @@ async function timed(url, opts = {}) {
 }
 
 export async function checkNpm(name) {
-  const enc = name.startsWith("@") ? "@" + encodeURIComponent(name.slice(1)) : encodeURIComponent(name);
-  const r = await timed(`https://registry.npmjs.org/${enc}`);
+  const enc = (n) => n.startsWith("@") ? "@" + encodeURIComponent(n.slice(1)) : encodeURIComponent(n);
+  const r = await timed(`https://registry.npmjs.org/${enc(name)}`);
   if (!r) return { surface: "npm", status: "error" };
-  return r.status === 404 ? { surface: "npm", status: "free" } : { surface: "npm", status: "taken", httpStatus: r.status };
+  if (r.status !== 404) return { surface: "npm", status: "taken", httpStatus: r.status };
+  // npm reserves names case-insensitively at publish time, but URL routing can differ —
+  // a differently-cased existing package still blocks you. Retry lowercased.
+  const lower = name.toLowerCase();
+  if (lower !== name) {
+    const r2 = await timed(`https://registry.npmjs.org/${enc(lower)}`);
+    if (r2 && r2.status !== 404) return { surface: "npm", status: "taken", httpStatus: r2.status, caseInsensitiveMatch: true };
+  }
+  return { surface: "npm", status: "free" };
 }
 
 export async function checkGithubOrg(name) {
@@ -50,8 +58,9 @@ export async function checkName(name) {
 export function assessName({ npm, githubOrg, domains = [] }, name) {
   const lines = []; const issues = [];
   const mark = (r) => r.status === "free" ? "free ✓" : r.status === "taken" ? "taken ⚠" : "check failed ❓";
-  lines.push(`**npm**: \`${name}\` — ${mark(npm)}`);
-  if (npm.status !== "free") issues.push(`npm name "${name}" is taken${npm.status === "error" ? " (status unknown)" : ""} — scope it (@you/${name}) or rename`);
+  const ciNote = npm.caseInsensitiveMatch ? " (case-insensitive match — npm blocks the same name in any casing)" : "";
+  lines.push(`**npm**: \`${name}\` — ${mark(npm)}${ciNote}`);
+  if (npm.status !== "free") issues.push(`npm name "${name}" is taken${npm.caseInsensitiveMatch ? " under a different casing" : ""}${npm.status === "error" ? " (status unknown)" : ""} — scope it (@you/${name}) or rename`);
   lines.push(`**GitHub org**: \`${name}\` — ${mark(githubOrg)}`);
   if (githubOrg.status === "taken") issues.push("GitHub org taken — fine for a personal repo, but claim an org when you grow");
   for (const d of domains) {

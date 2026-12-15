@@ -19,6 +19,10 @@ architecture + conventions + lessons + an **AI-era legal risk report** (dep lice
 - [x] #3 PROJECT.md generator → src/lib/{analyze,generator}.js — heuristic mining (languages, commit style, test framework), surgical marker merging, lessons preservation, --force adoption
 - [x] #4 Name clearance → src/lib/trademark.js + --check-name + auto-run on --write + --strict CI gate
 
+## Field reports (real-repo dogfooding)
+- openhop-mac — no git/manifests: honest thin output ✓ (gap noted: non-npm manifests unparsed)
+- ATS (88 commits, 36 deps) — found MIT-0 false positive, dual-license over-flagging, npm case-sensitivity miss → all fixed in v0.4.2
+
 ## v2 ideas
 - Lessons section that agents append to (`<!-- LESSONS -->` marker block)
 - Model/dataset provenance detection (OLLAMA models dir refs, HF dataset URLs in code)

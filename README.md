@@ -25,7 +25,7 @@ Agents fail at projects for one reason: they don't know the repo. DESIGN.md fixe
 
 ## Status
 
-🚧 **v0.4.1** — built-in name clearance (`--check-name <name>`, auto-runs on `--write`): npm / GitHub-org / domain availability + USPTO pointer, rendered straight into PROJECT.md's risk section. `--strict` CI gate exits 1 on risk-level dependencies. Plus the v0.3 core: marker-block merging that preserves agent lessons and handwritten notes across re-runs. 33 tests green.
+🚧 **v0.4.2** — built-in name clearance (`--check-name <name>`, auto-runs on `--write`): npm / GitHub-org / domain availability + USPTO pointer, rendered straight into PROJECT.md's risk section. `--strict` CI gate exits 1 on risk-level dependencies. v0.4.2 fixes three false positives found by real-world dogfooding: MIT-0 recognized as permissive, dual-licensed deps no longer inherit copyleft verdicts (you pick the permissive side), and npm name checks are now case-insensitive. 36 tests green.
 
 ```bash
 npx braindrop --write        # drop a brain into the repo you're standing in

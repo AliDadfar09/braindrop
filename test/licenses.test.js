@@ -78,3 +78,20 @@ Model-as-a-Service businesses require a separate commercial license. Subject to 
 test("flagAIera on clean text → no flags", () => {
   assert.deepEqual(flagAIera("Permission is hereby granted, free of charge…"), []);
 });
+
+test("MIT-0 (no attribution) → ok, not custom", () => {
+  assert.equal(classifyLicense("MIT-0").level, "ok");
+});
+
+test("dual license with a permissive option stays ok — you pick that side", () => {
+  const r = classifyLicense("(MIT OR GPL-3.0-or-later)");
+  assert.equal(r.level, "ok");
+  assert.match(r.label, /dual-licensed/i);
+  assert.ok(r.flags.some((f) => f.code === "DUAL_LICENSE"));
+});
+
+test("dual license where every option is copyleft still escalates to worst", () => {
+  const r = classifyLicense("LGPL-2.1-only OR AGPL-3.0");
+  assert.equal(r.level, "risk");
+  assert.ok(r.flags.some((f) => f.code === "COPYLEFT_STRONG"));
+});
