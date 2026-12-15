@@ -8,7 +8,8 @@
 **Drop a brain into any repo.** One command scans your project and writes `PROJECT.md` — the file every AI agent (Claude Code, Codex, Cursor, OpenCode…) already reads — so agents stop flailing and start knowing *your* codebase.
 
 ```bash
-npx braindrop        # scan this repo → writes PROJECT.md
+npx braindrop --write          # drop a brain into the repo you're standing in
+npx braindrop --check-name X   # audit any project/product name before building on it
 ```
 
 ## What goes into PROJECT.md
