@@ -3,7 +3,7 @@
 
 
 <!-- braindrop:start:_meta -->
-> Generated and maintained by **braindrop** · last run: 2026-12-15T15:29:01.326Z
+> Generated and maintained by **braindrop** · last run: 2026-12-15T16:27:45.459Z
 > Managed sections live between `braindrop:start/end` markers. Re-running updates them;
 > content you add inside the lessons block (or anywhere outside blocks) is never touched.
 > The Analysis section only changes on runs with `--llm`.
@@ -20,7 +20,7 @@ Drop a brain into any repo — one command gives every AI agent a PROJECT.md: ar
 |---|---|
 | Languages | JavaScript (19), Markdown (4), JSON (data) (2), YAML (config) (1) |
 | License (this project) | MIT |
-| Git | branch `main` · 11 commits |
+| Git | branch `main` · 14 commits |
 <!-- braindrop:end:overview -->
 
 ## Structure
@@ -28,6 +28,7 @@ Drop a brain into any repo — one command gives every AI agent a PROJECT.md: ar
 <!-- braindrop:start:structure -->
 Top-level layout (annotated):
 
+- **assets/**
 - **docs/** — documentation
 - **src/** — source code
 - **templates/** — templates
@@ -51,7 +52,7 @@ How to run / verify:
 ## Conventions
 
 <!-- braindrop:start:conventions -->
-Commit style: conventional commits — 91% of last 11 use prefixes (top: feat×4, fix×3, docs×2, ci×1).
+Commit style: conventional commits — 86% of last 14 use prefixes (top: feat×5, docs×3, fix×3, ci×1).
 
 Tests run via **node:test (built-in runner)**.
 <!-- braindrop:end:conventions -->
