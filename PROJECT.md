@@ -3,9 +3,10 @@
 
 
 <!-- braindrop:start:_meta -->
-> Generated and maintained by **braindrop** · last run: 2026-12-13T20:24:32.192Z
+> Generated and maintained by **braindrop** · last run: 2026-12-15T15:29:01.326Z
 > Managed sections live between `braindrop:start/end` markers. Re-running updates them;
 > content you add inside the lessons block (or anywhere outside blocks) is never touched.
+> The Analysis section only changes on runs with `--llm`.
 <!-- braindrop:end:_meta -->
 
 ## Overview
@@ -17,9 +18,9 @@ Drop a brain into any repo — one command gives every AI agent a PROJECT.md: ar
 
 | | |
 |---|---|
-| Languages | JavaScript (12), Markdown (4), JSON (data) (2), YAML (config) (1) |
+| Languages | JavaScript (19), Markdown (4), JSON (data) (2), YAML (config) (1) |
 | License (this project) | MIT |
-| Git | branch `main` · 7 commits |
+| Git | branch `main` · 11 commits |
 <!-- braindrop:end:overview -->
 
 ## Structure
@@ -27,14 +28,14 @@ Drop a brain into any repo — one command gives every AI agent a PROJECT.md: ar
 <!-- braindrop:start:structure -->
 Top-level layout (annotated):
 
-- **LICENSE**
-- **PROJECT.md**
-- **README.md**
 - **docs/** — documentation
-- **package.json**
 - **src/** — source code
 - **templates/** — templates
 - **test/** — tests
+- **LICENSE**
+- **PROJECT.md**
+- **README.md**
+- **package.json**
 <!-- braindrop:end:structure -->
 
 ## Commands
@@ -50,7 +51,7 @@ How to run / verify:
 ## Conventions
 
 <!-- braindrop:start:conventions -->
-Commit style: conventional commits — 86% of last 7 use prefixes (top: feat×3, fix×1, ci×1, docs×1).
+Commit style: conventional commits — 91% of last 11 use prefixes (top: feat×4, fix×3, docs×2, ci×1).
 
 Tests run via **node:test (built-in runner)**.
 <!-- braindrop:end:conventions -->
@@ -62,7 +63,7 @@ No declared dependencies ✓
 
 ⚖️ AI-era checks: nothing to audit yet. Name clearance: see `docs/NAME-CHECK.md`.
 
-**Name clearance (2026-12-13, automated):**
+**Name clearance (2026-12-15, automated):**
 - **npm**: `braindrop` — taken ⚠
 - **GitHub org**: `braindrop` — free ✓
 - **braindrop.com**: taken ⚠ (since 1999-07-16)
