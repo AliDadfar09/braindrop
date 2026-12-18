@@ -21,6 +21,8 @@ npx braindrop --check-name X   # audit any project/product name before building 
   - license of every dependency, model, and dataset
   - AI-era flags: Modified-MIT revenue caps, MaaS clauses, community-license traps
   - trademark collision check on your project/product name (USPTO)
+  - **transitive tree audit** — `--deep` licenses every package in the lockfile, not just declared deps
+  - **model & dataset references** — Claude/GPT/Llama/Mistral/… ids and HuggingFace datasets found in source, with license notes
 
 ## Why
 
@@ -28,11 +30,7 @@ Agents fail at projects for one reason: they don't know the repo. DESIGN.md fixe
 
 ## Status
 
-✅ **v1.0 — stable.** Multi-ecosystem license audit (npm + PyPI + crates.io: copyleft tiers, dual-license resolution,
-AI-era traps like revenue caps & MaaS clauses), name clearance with case-insensitive npm matching, an optional `--llm`
-narrative Analysis pass (key from env, the repo's `.env.local`, or `BRAINDROP_API_KEY` — placeholder detection included),
-a hints engine for language/manifest gaps, and idempotent marker-block merging that preserves agent lessons across re-runs.
-73 tests green; CI runs the audit on itself.
+✅ **v1.1** — everything from v1.0 (multi-ecosystem audit: npm + PyPI + crates.io · name clearance · optional `--llm` narrative pass with placeholder-key detection), plus: deep transitive license audit (`--deep`), model/dataset provenance scanning, env-var inventory cross-referenced against `.env*`, stack fingerprinting, repo age/contributors and churn hotspots. 86 tests green; CI runs the audit on itself.
 
 ```bash
 npx braindrop --write          # drop a brain into the repo you're standing in
@@ -41,6 +39,7 @@ node src/index.js [dir]        # human report
 node src/index.js --json       # machine-readable (CI-ready)
 npm test                       # node --test
 node src/index.js --strict     # CI gate: exit 1 on risk-level deps
+npx braindrop --write --deep   # also license-audit every transitive package from the lockfile
 ```
 
 See [docs/PLAN.md](docs/PLAN.md) for the roadmap and [docs/NAME-CHECK.md](docs/NAME-CHECK.md) for our own name clearance audit.

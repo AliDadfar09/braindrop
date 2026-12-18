@@ -40,7 +40,8 @@ function buildSections(data) {
     "| | |", "|---|---|",
     `| Languages | ${(s.languages || []).map((l) => `${l.lang} (${l.files})`).join(", ") || "—"} |`,
     `| License (this project) | ${s.license || "not detected"} |`,
-    s.isGit ? `| Git | branch \`${s.branch}\` · ${s.commits} commits |` : "| Git | not a git repo |",
+    s.isGit ? `| Git | branch \`${s.branch}\` · ${s.commits} commits${data.gitFacts?.firstCommitDate ? ` · since ${data.gitFacts.firstCommitDate}${data.gitFacts.contributors > 1 ? ` · ${data.gitFacts.contributors} contributors` : ""}` : ""} |` : "| Git | not a git repo |",
+    ...(data.stack ? [`| Stack (detected) | ${data.stack} |`] : []),
   ].join("\n");
 
   const entriesAll = s.topLevel || [];
@@ -61,6 +62,12 @@ function buildSections(data) {
     "How to run / verify:", "",
     ...Object.entries(scripts).map(([k, v]) => `- \`npm run ${k}\` → \`${v}\``),
     ...(c.testFramework ? [`- Test framework: **${c.testFramework}**`] : []),
+    ...(data.envInfo?.used?.length ? [
+      "",
+      `**Environment variables referenced in code** (${data.envInfo.used.length}${data.envInfo.filesScanned ? `, scanned ${data.envInfo.filesScanned} files` : ""}):`,
+      ...data.envInfo.used.slice(0, 24).map((u) => `- \`${u.name}\`${u.count > 1 ? ` (×${u.count})` : ""}${data.envInfo.provided.includes(u.name) ? " ✓ in env file" : data.envInfo.envFileFound ? " — **missing from " + data.envInfo.envFileFound + "**" : " — no .env* file found"}`),
+      ...(data.envInfo.used.length > 24 ? [`- _…and ${data.envInfo.used.length - 24} more_`] : []),
+    ] : []),
   ].join("\n") || "- (no scripts declared)";
 
   L.conventions = [
@@ -69,6 +76,7 @@ function buildSections(data) {
       : "Commit style: no history available.",
     "",
     c.testFramework ? `Tests run via **${c.testFramework}**.` : "No test script declared — add one and agents will find it here.",
+    ...(data.gitFacts?.churn?.length ? [`Churn hotspots (most-changed files): ${data.gitFacts.churn.slice(0, 3).map((c) => `\`${c.file}\` (${c.commits})`).join(", ")}`] : []),
     ...(data.hints?.length ? ["", "**Notes:**", ...data.hints.map((h) => `- ${h}`)] : []),
   ].join("\n");
 
@@ -89,6 +97,19 @@ function buildSections(data) {
       : "All dependencies permissive ✓ — clean bill of health.");
   }
   L.risk = riskLines.join("\n");
+
+  if (data.lockStats) {
+    const ls = data.lockStats;
+    L.risk += `\n\n**Transitive inventory:** \`${ls.file}\` resolves **${ls.total} packages** (${ls.devCount} dev / ${ls.prodCount} prod) vs the ${ls.directAudited} direct deps audited above.` + (ls.deep ? ` Deep audit: ✅ ${ls.deep.ok} · 🟡 ${ls.deep.watch} · 🔴 ${ls.deep.risk}` : "") + (ls.deep?.flagged?.length ? `\n${[...ls.deep.flagged].slice(0, 12).map((f) => `- ${f.level === "risk" ? "🔴" : "🟡"} \`${f.name}\` — ${f.label}`).join("\n")}` : "") + (ls.deep ? "" : "\n_Run `braindrop --write --deep` to license-audit every transitive package._");
+  }
+
+  if (data.modelRefs?.families?.length || data.modelRefs?.datasets?.length) {
+    const mr = data.modelRefs;
+    L.risk += `\n\n**🤖 Models & datasets referenced in code** (${mr.filesScanned} files scanned):`;
+    for (const f of mr.families.slice(0, 8)) L.risk += `\n- **${f.family}** — \`${f.ids.slice(0, 5).join("`, `")}\` · license: ${f.license}${f.note ? ` · ⚠ ${f.note}` : ""}`;
+    if (mr.families.length > 8) L.risk += `\n- _…and ${mr.families.length - 8} more families_`;
+    for (const d of mr.datasets.slice(0, 6)) L.risk += `\n- **Dataset** \`${d}\` — license unknown by default; read the dataset card before redistributing`;
+  }
 
   if (data.nameClearance) {
     L.risk += `\n\n**Name clearance (${String(data.nameClearance.checkedAt).slice(0, 10)}, automated):**\n` + data.nameClearance.lines.map((l) => `- ${l}`).join("\n");

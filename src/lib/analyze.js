@@ -108,6 +108,16 @@ export function collectSignals(root) {
   return { name: basename(root), root, isGit, commits, branch, lastCommit, manifests: manifests.map((m) => m[1]), topLevel, languages: countLanguages(root), license: detectLicense(root, pkg), description, pkg };
 }
 
+// Git extras for the overview table — all best-effort (empty strings on failure).
+export function gitFacts(root) {
+  const firstCommitDate = sh("git log --reverse --format=%ci", root).split("\n")[0]?.slice(0, 10) || null;
+  let contributors = 0;
+  try { contributors = parseInt(sh(`git shortlog -sn HEAD | wc -l`, root), 10) || 0; } catch {}
+  const churn = sh("git log --name-only --pretty=format: | grep -v '^$' | sort | uniq -c | sort -rn | head -3", root)
+    .split("\n").filter(Boolean).map((l) => { const m = /^\s*(\d+)\s+(.+)$/.exec(l); return m ? { file: m[2], commits: +m[1] } : null; }).filter(Boolean);
+  return { firstCommitDate, contributors, churn };
+}
+
 // Pure: takes commit subjects + package.json. No fs, no git → fully testable.
 export function mineConventions(commitSubjects = [], pkg = null) {
   const CONN = /^(feat|fix|docs|style|refactor|perf|test|build|ci|chore|revert)(\([^)]*\))?!?:/i;

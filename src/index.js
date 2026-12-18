@@ -9,7 +9,11 @@ import { fetchLicense, fetchAllWith } from "./lib/npmfetch.js";
 import { fetchPyPi } from "./lib/pypi.js";
 import { fetchCrate } from "./lib/crates.js";
 import { buildPrompt, callLLM } from "./lib/llm.js";
-import { collectSignals, mineConventions } from "./lib/analyze.js";
+import { scanModelRefs } from "./lib/models.js";
+import { scanEnvVars } from "./lib/envscan.js";
+import { readLockDeps } from "./lib/lockfile.js";
+import { fingerprintStack } from "./lib/stack.js";
+import { collectSignals, mineConventions, gitFacts as getGitFacts } from "./lib/analyze.js";
 import { renderProjectMd, mergeProject, adoptProject, hasBraindropMarkers } from "./lib/generator.js";
 import { classifyLicense, ICONS } from "./lib/licenses.js";
 import { checkName } from "./lib/trademark.js";
@@ -19,6 +23,7 @@ const dirArg = args.find((a) => !a.startsWith("--"));
 const jsonMode = args.includes("--json");
 const writeMode = args.includes("--write") || args.includes("-w");
 const forceAdopt = args.includes("--force");
+const deepMode = args.includes("--deep");
 const llmModelIdx = args.indexOf("--model");
 const llmModelArg = llmModelIdx !== -1 && args[llmModelIdx + 1] && !args[llmModelIdx + 1].startsWith("--") ? args[llmModelIdx + 1] : null;
 const ROOT = resolve(dirArg || ".");
@@ -48,6 +53,8 @@ function sh(cmd) {
 // --- signals (via lib/analyze) ---
 const sig = collectSignals(ROOT);
 const { isGit, commits, branch, lastCommit } = sig;
+
+const gitFacts = isGit ? getGitFacts(ROOT) : null;
 
 say(`\n🧠 braindrop v${VERSION} — scanning "${name}"${dirArg ? ` (${ROOT})` : ""}\n`);
 say("📡 Detected signals:");
@@ -102,12 +109,51 @@ if (totalDeps) {
   }
 }
 
+// --- transitive inventory from package-lock.json (+ optional --deep license audit of every entry) ---
+const lockDeps = readLockDeps(ROOT);
+let lockStats = null;
+if (lockDeps?.length) {
+  const prodCount = lockDeps.filter((d) => !d.dev).length;
+  lockStats = { file: "package-lock.json", total: lockDeps.length, devCount: lockDeps.length - prodCount, prodCount, directAudited: auditRows.length };
+  say(`\n📚 Lockfile ....... ${lockStats.total} transitive packages (${prodCount} prod / ${lockDeps.length - prodCount} dev)`);
+  if (deepMode) {
+    const names = [...new Set(lockDeps.map((d) => d.name))];
+    say(`🔬 --deep: licensing all ${names.length} unique transitive packages…`);
+    let done = 0;
+    const isTTY = Boolean(process.stdout.isTTY);
+    const fetchedDeep = await fetchAllWith(fetchers.npm, names, { concurrency: 8, onProgress: jsonMode ? undefined : () => process.stdout.write(isTTY ? `\r   [${++done}/${names.length}]` : (done % 100 === 0 || done === names.length ? `   [${done}/${names.length}]…\n` : "")) });
+    if (!jsonMode && isTTY) process.stdout.write("\n");
+    let ok = 0, watch = 0, risk = 0; const flagged = [];
+    fetchedDeep.forEach((f, idx) => {
+      if (f?.status !== "ok") return; // unknown stays uncounted — honest
+      const cls = classifyLicense(f.licenseRaw);
+      if (cls.level === "ok") ok++; else if (cls.level === "risk") risk++; else watch++;
+      if (cls.level !== "ok" && !flagged.some((x) => x.name === names[idx])) flagged.push({ name: names[idx], level: cls.level, label: cls.label });
+    });
+    lockStats.deep = { ok, watch, risk, flagged };
+    say(`⚖️  Deep audit: ✅ ${ok} · 🟡 ${watch} · 🔴 ${risk}`);
+    for (const f of flagged.slice(0, 12)) console.log(`   ${f.level === "risk" ? "🔴" : "🟡"} ${f.name.padEnd(30)} ${String(f.label).slice(0, 64)}`);
+  }
+}
+
+// --- env vars + model refs (always on; cheap bounded scans) ---
+const envInfo = scanEnvVars(ROOT);
+if (!jsonMode && envInfo.used.length) say(`\n🔐 Env vars ..... ${envInfo.used.length} referenced in code${envInfo.envFileFound ? ` · ${envInfo.missing.length} missing from ${envInfo.envFileFound}` : " · no .env* file found"}`);
+const modelRefs = scanModelRefs(ROOT);
+if (!jsonMode && (modelRefs.families.length || modelRefs.datasets.length)) say(`🤖 Models ........ ${modelRefs.families.map((f) => f.family).join(", ")}${modelRefs.datasets.length ? ` + ${modelRefs.datasets.length} dataset(s)` : ""}`);
+
+// --- stack fingerprint ---
+const stack = fingerprintStack({ depNames: allDeps.map((d) => d.name), topLevelNames: sig.topLevel.map((e) => e.name) });
+if (!jsonMode && stack) say(`🏗️  Stack ........ ${stack}`);
+
 if (jsonMode) {
   process.stdout.write(JSON.stringify({
     tool: "braindrop", version: VERSION,
     target: { name, path: ROOT },
     signals: { isGit, commits, branch, description: sig.description ?? null, manifests: sig.manifests, topLevel: sig.topLevel.map((e) => e.name), languages: sig.languages, license: sig.license },
     deps: auditRows.length ? auditRows : allDeps,
+    lockStats, stack, gitFacts, modelRefs: { families: modelRefs.families.map((f) => ({ family: f.family, ids: f.ids })), datasets: modelRefs.datasets },
+    envInfo: { used: envInfo.used.map((u) => u.name), missing: envInfo.missing, provided: envInfo.provided, envFileFound: envInfo.envFileFound },
   }, null, 2) + "\n");
 } else if (totalDeps && !auditRows.length) {
   console.log("   (no table — unexpected; try --json for raw output)");
@@ -133,7 +179,7 @@ if (writeMode && !jsonMode) {
   if (langsPresent.has("Python") && !ecoHave.has("pypi")) hints.push("Python files present but no pyproject.toml/requirements.txt found — declare deps so agents and license audits can see them.");
   if ((langsPresent.has("Rust")) && !ecoHave.has("cargo")) hints.push("Rust files present but no Cargo.toml found at the repo root.");
 
-  let data = { signals: sig, conventions, auditRows, hints, generatedAt: new Date().toISOString(), nameCheck: ex(join(ROOT, "docs/NAME-CHECK.md")), nameClearance };
+  let data = { signals: sig, conventions, auditRows, hints, gitFacts, stack, lockStats, envInfo, modelRefs, generatedAt: new Date().toISOString(), nameCheck: ex(join(ROOT, "docs/NAME-CHECK.md")), nameClearance };
 
   // optional LLM narrative pass (--llm): regenerates only when asked; merge keeps an existing block otherwise
   if (args.includes("--llm")) {
@@ -154,4 +200,4 @@ if (writeMode && !jsonMode) {
   else { say(`\n⚠️  PROJECT.md exists but has no braindrop markers — left untouched. Re-run with --force to adopt it into a managed notes section.`); process.exitCode = 1; }
 }
 
-say("\n💡 --llm [--model X] writes a narrative Analysis (key: env, repo .env.local, or BRAINDROP_API_KEY) · --check-name audits names · --strict gates CI\n");
+say("\n💡 --deep licenses every transitive package from the lockfile · --llm adds an AI narrative · --check-name audits names · --strict gates CI\n");
