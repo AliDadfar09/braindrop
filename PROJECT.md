@@ -3,7 +3,7 @@
 
 
 <!-- braindrop:start:_meta -->
-> Generated and maintained by **braindrop** · last run: 2026-12-18T14:52:02.833Z
+> Generated and maintained by **braindrop** · last run: 2026-12-18T14:53:36.195Z
 > Managed sections live between `braindrop:start/end` markers. Re-running updates them;
 > content you add inside the lessons block (or anywhere outside blocks) is never touched.
 > The Analysis section only changes on runs with `--llm`.
@@ -20,7 +20,7 @@ Drop a brain into any repo — one command gives every AI agent a PROJECT.md: ar
 |---|---|
 | Languages | JavaScript (25), Markdown (4), JSON (data) (2), YAML (config) (1) |
 | License (this project) | MIT |
-| Git | branch `main` · 16 commits · since 2026-12-13 |
+| Git | branch `main` · 17 commits · since 2026-12-13 |
 <!-- braindrop:end:overview -->
 
 ## Structure
@@ -60,10 +60,10 @@ How to run / verify:
 ## Conventions
 
 <!-- braindrop:start:conventions -->
-Commit style: conventional commits — 88% of last 16 use prefixes (top: docs×5, feat×5, fix×3, ci×1).
+Commit style: conventional commits — 88% of last 17 use prefixes (top: feat×6, docs×5, fix×3, ci×1).
 
 Tests run via **node:test (built-in runner)**.
-Churn hotspots (most-changed files): `README.md` (10), `package.json` (8), `docs/PLAN.md` (8)
+Churn hotspots (most-changed files): `README.md` (11), `package.json` (9), `docs/PLAN.md` (9)
 <!-- braindrop:end:conventions -->
 
 ## Risk
@@ -74,12 +74,12 @@ No declared dependencies ✓
 ⚖️ AI-era checks: nothing to audit yet. Name clearance: see `docs/NAME-CHECK.md`.
 
 **🤖 Models & datasets referenced in code** (34 files scanned):
-- **DeepSeek** — `deepseek` · license: MIT (most open-weight releases) — verify per model
-- **Qwen (Alibaba)** — `qwen` · license: Apache-2.0 / custom license on larger models · ⚠ verify the specific checkpoint
-- **Mistral** — `mistral-style`, `mistral-small-latest` · license: varies per model (Apache-2.0 / research / commercial) · ⚠ some tiers carry revenue caps — read the specific model's license
 - **Claude (Anthropic)** — `claude-sonnet-4-5`, `claude-opus-4-1` · license: Anthropic Commercial Terms of Use · ⚠ commercial usage terms apply to outputs — check current ToU
 - **GPT (OpenAI)** — `gpt-5-mini`, `gpt-4o` · license: OpenAI Terms of Use / API Terms · ⚠ output ownership + usage terms per tier
 - **Llama (Meta)** — `llama-3.3-70b-instruct`, `meta-llama/llama-3.3-70b-instruct` · license: Llama Community License / Meta Developer Terms · ⚠ community-license commercial terms + acceptable use — verify current text
+- **Mistral** — `mistral-style`, `mistral-small-latest` · license: varies per model (Apache-2.0 / research / commercial) · ⚠ some tiers carry revenue caps — read the specific model's license
+- **DeepSeek** — `deepseek` · license: MIT (most open-weight releases) — verify per model
+- **Qwen (Alibaba)** — `qwen` · license: Apache-2.0 / custom license on larger models · ⚠ verify the specific checkpoint
 - **Dataset** `timdettmers/openassistant-guanaco` — license unknown by default; read the dataset card before redistributing
 
 **Name clearance (2026-12-18, automated):**
