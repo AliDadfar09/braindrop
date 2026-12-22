@@ -1,23 +1,36 @@
 name: CI
 
 on:
-  push: { branches: [main] }
-  pull_request: {}
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
 
 jobs:
   test-audit:
     runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        node: [20, 22, 24]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
-        with: { node-version: "22" }
+        with:
+          node-version: ${{ matrix.node }}
 
-      - name: Unit tests (node:test, zero deps)
+      - name: Run unit, CLI, MCP and dashboard tests
         run: npm test
 
-      - name: Dogfood — license audit + strict gate on braindrop itself
-        run: node src/index.js --strict
+      - name: Check this repository offline and parse the full JSON report
+        run: |
+          node src/index.js --offline --deep --strict --fail-unknown --json > "$RUNNER_TEMP/report.json"
+          node -e 'const r=require(process.argv[1]); if(!r.architecture.edges.length || !r.auditCoverage.complete) process.exit(1)' "$RUNNER_TEMP/report.json"
 
-      - name: Demo report — fixture repo with a real GPL dep
-        continue-on-error: true   # ffmpeg-static ships GPL binaries → expected 🔴 flag, demonstrates the tool
-        run: node src/index.js test/fixtures/demo-pkg
+      - name: Verify a clean generation and freshness check in an isolated copy
+        run: |
+          mkdir "$RUNNER_TEMP/braindrop-example"
+          cp -R src package.json "$RUNNER_TEMP/braindrop-example/"
+          node src/index.js --offline --deep --write "$RUNNER_TEMP/braindrop-example"
+          node src/index.js check --deep "$RUNNER_TEMP/braindrop-example"
