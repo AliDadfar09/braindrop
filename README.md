@@ -1,49 +1,143 @@
-# 🧠 braindrop
+# Braindrop
 
-[![CI](https://github.com/AliDadfar09/braindrop/actions/workflows/ci.yml/badge.svg)](https://github.com/AliDadfar09/braindrop/actions/workflows/ci.yml) [![npm version](https://img.shields.io/npm/v/braindrop.svg)](https://www.npmjs.com/package/braindrop)
+[![CI](https://github.com/AliDadfar09/braindrop/actions/workflows/ci.yml/badge.svg)](https://github.com/AliDadfar09/braindrop/actions/workflows/ci.yml)
+[![npm version](https://img.shields.io/npm/v/braindrop.svg)](https://www.npmjs.com/package/braindrop)
+![Node 20 or newer](https://img.shields.io/badge/node-20%2B-276749)
+![MIT license](https://img.shields.io/badge/license-MIT-205d8b)
 
-![braindrop demo — scanning a repo with a GPL dep](assets/demo.gif)
+**Give a new contributor or coding agent a map of your repository.** Braindrop traces imports, identifies entry points, finds related tests and writes a shared [PROJECT.md](PROJECT.md). Run it locally with Node.js 20 or newer. No build step, account or runtime dependencies are required.
 
+[Workflow diagrams](docs/WORKFLOWS.md) · [Implementation checklist](docs/PLAN.md) · [Example report](PROJECT.md)
 
-**Drop a brain into any repo.** One command scans your project and writes `PROJECT.md` — the file every AI agent (Claude Code, Codex, Cursor, OpenCode…) already reads — so agents stop flailing and start knowing *your* codebase.
+## Try the 2.0 source
 
-```bash
-npx braindrop --write          # drop a brain into the repo you're standing in
-npx braindrop --check-name X   # audit any project/product name before building on it
+Run these commands from the checkout. The npm badge shows the published package, which can lag behind this branch.
+
+```sh
+node src/index.js --offline
+node src/index.js impact src/lib/inventory.js
+node src/index.js --write --deep --offline
+node src/index.js serve --deep
 ```
 
-## What goes into PROJECT.md
+The dashboard prints a loopback URL. Select a module to see its imports, callers and related tests. The other views cover licenses, AI references, environment variables, approved knowledge and changes. Stop the server with Ctrl+C.
 
-- **Architecture** — how the project is structured, entry points, how to run/test/build
-- **Conventions** — patterns detected from real history ("we use X not Y", gotchas mined from commit messages)
-- **Lessons** — a section agents append to after mistakes (cross-harness memory)
-- **⚖️ Provenance & Risk Report** — the differentiator:
-  - license of every dependency, model, and dataset
-  - AI-era flags: Modified-MIT revenue caps, MaaS clauses, community-license traps
-  - trademark collision check on your project/product name (USPTO)
-  - **transitive tree audit** — `--deep` licenses every package in the lockfile, not just declared deps
-  - **model & dataset references** — Claude/GPT/Llama/Mistral/… ids and HuggingFace datasets found in source, with license notes
+To inspect a different project, pass its directory as the final argument. Use `node src/index.js --help` for the full command list. Examples below use the `braindrop` executable provided by a local install such as `npm link`.
 
-## Why
+## How a scan works
 
-Agents fail at projects for one reason: they don't know the repo. DESIGN.md fixes design, skills fix process — braindrop fixes *context*. And in an era where AI builders are getting sued over names and model licenses, the risk report lives exactly where agents read.
-
-## Status
-
-✅ **v1.1** — everything from v1.0 (multi-ecosystem audit: npm + PyPI + crates.io · name clearance · optional `--llm` narrative pass with placeholder-key detection), plus: deep transitive license audit (`--deep`), model/dataset provenance scanning, env-var inventory cross-referenced against `.env*`, stack fingerprinting, repo age/contributors and churn hotspots. 86 tests green; CI runs the audit on itself.
-
-```bash
-npx braindrop --write          # drop a brain into the repo you're standing in
-npx braindrop --check-name X   # audit any project/product name before building on it
-node src/index.js [dir]        # human report
-node src/index.js --json       # machine-readable (CI-ready)
-npm test                       # node --test
-node src/index.js --strict     # CI gate: exit 1 on risk-level deps
-npx braindrop --write --deep   # also license-audit every transitive package from the lockfile
+```mermaid
+flowchart TD
+    A[Repository and Git history] --> B[Build a file inventory]
+    B --> C[Trace imports and routes]
+    B --> D[Resolve package versions]
+    B --> E[Find model and environment references]
+    D --> F{Local license available?}
+    F -->|Yes| G[Classify the license]
+    F -->|No| H{Registry access enabled?}
+    H -->|Yes| I[Look up package metadata]
+    I --> G
+    H -->|No| J[Mark the lookup unknown]
+    C --> K[Assemble findings with sources]
+    G --> K
+    J --> K
+    E --> K
+    K --> L[Terminal or JSON]
+    K --> M[Managed PROJECT.md]
+    K --> N[Dashboard or MCP]
+    classDef source fill:#e0f2fe,stroke:#0284c7,color:#0c4a6e
+    classDef result fill:#dcfce7,stroke:#16a34a,color:#14532d
+    classDef gap fill:#fef3c7,stroke:#d97706,color:#78350f
+    class A,B source
+    class K,L,M,N result
+    class J gap
 ```
 
-See [docs/PLAN.md](docs/PLAN.md) for the roadmap and [docs/NAME-CHECK.md](docs/NAME-CHECK.md) for our own name clearance audit.
+See [the workflow guide](docs/WORKFLOWS.md) for the audit decision tree, the change-impact example, the knowledge review process and the MCP session diagram.
 
-## License
+## Everyday commands
 
-MIT
+| Task | Command |
+|---|---|
+| Inspect a project without external requests | `braindrop --offline ./project` |
+| Refresh the report and local baseline | `braindrop -w --offline --deep` |
+| Inspect a package or service inside a monorepo | `braindrop workspaces` |
+| Find modules and tests affected by a change | `braindrop impact src/lib/audit.js` |
+| Review changes since the last local write | `braindrop diff --deep` |
+| Check a committed report for drift | `braindrop check --deep` |
+| Refresh context as files change | `braindrop watch --deep` |
+| Start the read-only dashboard | `braindrop serve --port 4173 --deep` |
+| Inspect public naming signals | `braindrop --check-name example-name` |
+| Inspect exact public model and dataset IDs | `braindrop --verify-models --json` |
+
+`--write` refreshes marked sections and preserves handwritten lessons and surrounding notes. If a pre-existing report has no markers, `--force` adopts it into Notes. Review the diff before committing. Add `.braindrop/` to the target repository's Git ignore rules to keep local snapshots, review queues and caches private. Approved lessons are included in the shared report.
+
+## Audit dependencies in CI
+
+```sh
+braindrop --deep --strict --fail-unknown --json > braindrop-report.json
+```
+
+| Exit | Meaning |
+|---|---|
+| `0` | Requested checks passed |
+| `1` | A selected gate failed, a report is stale, or an impact target is absent |
+| `2` | Invalid arguments or execution failure |
+
+`--strict` checks risk-level dependencies in the selected scope. Add `--deep` to include locked versions. `--fail-unknown` additionally fails when lookup or parsing coverage is incomplete. An estimated latest release is labeled explicitly. Use `--offline` to rely on local metadata and an existing cache.
+
+The parsers handle common npm, pnpm, Yarn, Python, Poetry, uv and Cargo formats. Go modules are inventoried without an external license resolver. Static analysis can miss dynamic loading, aliases, complex manifest syntax and execution-time routing. A model mention alone cannot identify its exact terms. These findings are for review. The name check looks at npm, GitHub organizations and selected domains and supplies a manual trademark search link.
+
+## Give an agent context
+
+```sh
+braindrop init --agent all
+braindrop lesson add "Run the CLI regression suite after changing option parsing."
+braindrop lesson suggest
+braindrop lesson pending
+braindrop lesson approve RECORD_ID
+braindrop --write --offline
+```
+
+`init` adds pointers to `AGENTS.md`, `CLAUDE.md` and `.cursor/rules/braindrop.mdc`, preserving existing instructions. You can select `codex`, `claude` or `cursor` individually. Suggestions come from recent Git fix and revert subjects. Review each suggestion before approval.
+
+For MCP clients, replace the two paths with the absolute paths to Braindrop and your target project.
+
+```json
+{
+  "mcpServers": {
+    "braindrop": {
+      "command": "node",
+      "args": ["/path/to/braindrop/src/index.js", "mcp", "/path/to/project", "--deep"]
+    }
+  }
+}
+```
+
+The server offers nine read-only tools. Add `--allow-record` to let agents propose lessons for review. [The integration guide](docs/WORKFLOWS.md) lists the tools and covers AgentMemory transfers.
+
+## Optional AI analysis
+
+```sh
+braindrop --preview-prompt
+braindrop --write --offline --llm --provider lmstudio --model MODEL_ID
+braindrop --write --offline --llm --provider ollama --model MODEL_ID
+braindrop --write --llm --provider custom --base-url https://example.org/v1 --model MODEL_ID
+```
+
+LM Studio defaults to `http://127.0.0.1:1234/v1`. Ollama uses `http://127.0.0.1:11434`. Hosted OpenAI and Anthropic providers accept their respective API keys. Custom endpoints use `BRAINDROP_CUSTOM_API_KEY`, and local providers can use `BRAINDROP_LOCAL_API_KEY`. A successful narrative updates only the Analysis block. Other scans preserve its previous content, which can become stale.
+
+### What leaves the machine?
+
+Ordinary online scans can send package names and versions to public registries. An online write also checks the project directory name unless you specify `--no-trademark`. Exact Hugging Face metadata requests require `--verify-models`. Hosted inference sends a bounded summary that may include paths, descriptions, scripts and dependency findings. Review it first. The offline preview can differ from an online run when registry findings change.
+
+`--offline` disables external lookups and hosted inference. Explicitly selected loopback inference remains available. The dashboard, MCP, change tracking and impact commands use local data. Treat repository text and suggested commands as untrusted input.
+
+## Development
+
+```sh
+npm test
+node src/index.js --offline --deep --strict --fail-unknown
+```
+
+See the [MIT license](LICENSE).
