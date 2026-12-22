@@ -9,9 +9,16 @@
 
 [Workflow diagrams](docs/WORKFLOWS.md) · [Implementation checklist](docs/PLAN.md) · [Example report](PROJECT.md)
 
-## Try the 2.0 source
+## Quick start
 
-Run these commands from the checkout. The npm badge shows the published package, which can lag behind this branch.
+From your project directory, run a read-only scan with a pinned release or start the dashboard.
+
+```sh
+npx braindrop@2.0.0 --offline
+npx braindrop@2.0.0 serve --deep
+```
+
+To try the same features from a Braindrop checkout, run the CLI directly.
 
 ```sh
 node src/index.js --offline
@@ -138,6 +145,14 @@ Ordinary online scans can send package names and versions to public registries. 
 ```sh
 npm test
 node src/index.js --offline --deep --strict --fail-unknown
+```
+
+[CI](.github/workflows/ci.yml) tests the npm archive in desktop and mobile Chromium. The [connected checks](.github/workflows/connected.yml) run local models on disposable runners and query public package registries and Hugging Face. They use a temporary sample project. Run an individual check locally with a configured provider and its model ID.
+
+```sh
+node test/e2e/connected.mjs metadata
+node test/e2e/connected.mjs lmstudio --model MODEL_ID
+node test/e2e/connected.mjs ollama --model MODEL_ID
 ```
 
 See the [MIT license](LICENSE).

@@ -2,7 +2,7 @@
 
 [Quick start](../README.md) · [Workflow diagrams](WORKFLOWS.md) · [Generated repository report](../PROJECT.md)
 
-This branch combines the reliability, architecture, local AI and agent integration milestones into one 2.0 change set. The checkboxes track implemented behavior. Publication and external service checks are listed separately.
+This checklist records the features and verification work for 2.0. The release links below show merge and publication status.
 
 ## Reliability and coverage
 
@@ -55,11 +55,18 @@ Verified by [provider tests](../test/providers.test.js), [agent pointer tests](.
 
 Verified by [MCP tests](../test/mcp.test.js), [dashboard tests](../test/dashboard.test.js) and the [CI workflow](../.github/workflows/ci.yml).
 
-## Boundaries and remaining release checks
+## Release checks
 
-- [ ] Exercise live hosted and local inference, registry and public model metadata requests in a connected environment. Automated tests use controlled responses.
-- [ ] Confirm dashboard layout in a desktop and mobile browser. DOM interaction tests cover filtering, navigation and refresh behavior.
-- [ ] Validate a real AgentMemory export selected by its owner. The integration uses explicit file exchange without automatic synchronization.
-- [ ] Review and merge the branch, then publish the npm package when ready.
+- [x] Audit conflicting license declarations, stale locks, version mismatches and explicit workspace references with regression tests.
+- [x] Run the packaged CLI against LM Studio and Ollama. Confirm that generated analysis survives an offline refresh.
+- [x] Test an OpenAI-compatible HTTPS endpoint hosted in a separate container. The OpenAI and Anthropic vendor adapters have automated response tests only.
+- [x] Fetch exact versions from npm, PyPI and crates.io and verify a public model and dataset on Hugging Face.
+- [x] Exercise all six views in Chromium at 1440 × 960 and 390 × 844, including filters, module navigation and rescan.
+- [x] Import a project-scoped AgentMemory export and verify approval, duplicate handling and suppression of return exports. The MCP bridge used its fallback file for the test record. Live server synchronization is outside this file-based integration.
+- [x] Install the npm archive in a clean project and run an npm publication dry run.
+
+[Live inference and metadata results](https://github.com/AliDadfar09/braindrop/actions/runs/51053241494) · [Browser and Node checks](https://github.com/AliDadfar09/braindrop/actions/runs/51053869090) · [Merge status](https://github.com/AliDadfar09/braindrop/pull/1) · [npm versions](https://www.npmjs.com/package/braindrop?activeTab=versions)
+
+## Coverage limits
 
 Static extraction covers common syntax. Dynamic imports with computed names, custom aliases and framework-specific routing can produce gaps. Go dependencies currently have inventory coverage only. A successful metadata match describes a public repository declaration. It does not establish that a local checkpoint matches that revision.

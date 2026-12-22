@@ -13,8 +13,8 @@ permissions:
 
 jobs:
   live:
-    if: github.event_name == 'workflow_dispatch' || (github.event.pull_request.number == 1 && github.event.pull_request.head.repo.full_name == github.repository)
-    runs-on: ubuntu-latest
+    if: github.event_name == 'workflow_dispatch' || (github.event.pull_request.head.repo.full_name == github.repository)
+    runs-on: ubuntu-24.04
     timeout-minutes: 15
     strategy:
       fail-fast: false
@@ -54,8 +54,8 @@ jobs:
       - name: Start Ollama on loopback
         if: matrix.target == 'ollama'
         run: |
-          docker run -d --name ollama -p 127.0.0.1:11434:11434 ollama/ollama
-          curl --retry 10 --retry-connrefused --retry-delay 1 -fsS http://127.0.0.1:11434/api/version
+          docker run -d --name ollama -p 127.0.0.1:11434:11434 ollama/ollama@sha256:d77166071334b4e4f1047054cbf9492e444b2d34dcd4b4dea571ef3aeeed896d
+          curl --retry 20 --retry-all-errors --retry-delay 1 --max-time 3 -fsS http://127.0.0.1:11434/api/version
           docker exec ollama ollama pull qwen2.5:0.5b
       - name: Generate and preserve analysis with Ollama
         if: matrix.target == 'ollama'
@@ -81,8 +81,8 @@ jobs:
             }
           }
           NGINX
-          docker run -d --network inference --name inference.test -v "$PWD:/etc/nginx/conf.d:ro" nginx:alpine
+          docker run -d --network inference --name inference.test -v "$PWD:/etc/nginx/conf.d:ro" nginx:alpine@sha256:25a0ee122bb000ec1286aa01f6dd34c8e01fb1a2c730e723398c513093cdc2c8
           docker run --rm --network inference -v "$PWD/cert.pem:/cert.pem:ro" \
             -v "$RUNNER_TEMP/package:/package:ro" -v "$GITHUB_WORKSPACE/test/e2e:/test:ro" \
             -e NODE_EXTRA_CA_CERTS=/cert.pem -e BRAINDROP_CLI=/package/src/index.js \
-            node:24-alpine node /test/connected.mjs custom --base-url https://inference.test/v1 --model qwen2.5:0.5b
+            node:24-alpine@sha256:deb5d6677935319519001805859a80efb24b45a7e9e291f574809f3b938eba6f node /test/connected.mjs custom --base-url https://inference.test/v1 --model qwen2.5:0.5b
