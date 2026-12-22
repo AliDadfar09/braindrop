@@ -1,0 +1,74 @@
+.repo-graph {
+  min-width: 0;
+  background: var(--paper);
+  border-radius: 12px;
+  border: 1px solid var(--line);
+  overflow: hidden;
+}
+.repo-toolbar, .repo-find, .repo-controls, .repo-caption, .repo-details {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.repo-toolbar, .repo-caption, .repo-details {
+  justify-content: space-between;
+  flex-wrap: wrap;
+  padding: 16px 20px;
+}
+.repo-find { flex: 1 1 340px; max-width: 520px; min-width: 0 }
+.repo-controls { flex-wrap: wrap }
+.repo-result, .repo-scale {
+  text-align: center;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.repo-result { min-width: 64px }
+.repo-scale { min-width: 48px }
+.repo-graph button { flex: none; min-width: 40px; min-height: 40px }
+.repo-graph button:disabled { cursor: default; opacity: .42 }
+.repo-graph button[aria-pressed="true"] { background: var(--wash); color: var(--accent); border-color: var(--connector) }
+.repo-find button, .repo-controls button[aria-label^="Zoom"] { font-size: 21px; line-height: 1; padding: 4px }
+.repo-caption { padding-top: 0; font-size: 13px; color: var(--sub) }
+.repo-counts { color: var(--ink); font-weight: 550 }
+.repo-viewport {
+  display: block;
+  width: 100%;
+  height: clamp(460px, 64vh, 740px);
+  touch-action: none;
+  user-select: none;
+  cursor: grab;
+  border-block: 1px solid var(--line);
+  background: radial-gradient(#d1dfd8 .8px, transparent 1px) center / 15px 15px #f7faf8;
+}
+.repo-viewport:focus-visible { outline-offset: -3px }
+.repo-viewport:active { cursor: grabbing }
+.repo-edge { fill: none; stroke: #708c83; stroke-width: 1.2; pointer-events: none }
+.repo-edge.active { stroke: var(--accent); stroke-width: 2.3 }
+.repo-tip { fill: #708c83 }
+.repo-tip.active { fill: var(--accent) }
+.repo-node { cursor: pointer; color: var(--sub) }
+.repo-node rect { fill: var(--paper); stroke: #bacdc6; stroke-width: 1.35 }
+.repo-node text { fill: currentColor; font: 13px var(--mono) }
+.repo-node .repo-dot { fill: #708c83; stroke: none }
+.repo-node.is-test .repo-dot { fill: #ae773d }
+.repo-node.is-near { color: var(--accent) }
+.repo-node.is-near rect:first-of-type { stroke: var(--accent); stroke-width: 1.8 }
+.repo-node.is-cycle rect:first-of-type { stroke: #9f4737; stroke-dasharray: 5 3; stroke-width: 2 }
+.repo-node:hover rect:first-of-type { fill: var(--wash); stroke: var(--accent); stroke-width: 2 }
+.repo-node[aria-pressed="true"] { color: var(--paper) }
+.repo-node[aria-pressed="true"] rect:first-of-type { fill: var(--accent) }
+.repo-node[aria-pressed="true"] .repo-dot { fill: var(--paper) }
+.repo-node:focus-visible rect:first-of-type { stroke: #2086d9; stroke-width: 3 }
+.repo-selection { display: grid; gap: 4px; min-width: 0; overflow-wrap: anywhere }
+.repo-current { font: 600 14px/1.5 var(--mono) }
+.repo-details button { color: var(--paper); background: var(--accent); border-color: var(--accent) }
+.repo-hint { padding: 0 20px 16px; font-size: 13px }
+@media (max-width: 660px) {
+  .repo-toolbar, .repo-caption, .repo-details { padding-inline: 12px }
+  .repo-hint { padding-inline: 12px }
+  .repo-find, .repo-controls { gap: 5px }
+  .repo-controls { width: 100%; justify-content: space-between }
+  .repo-viewport { height: clamp(290px, 46vh, 435px) }
+  .repo-graph button { padding-inline: 8px }
+  .repo-search { font-size: 16px; padding-inline: 7px }
+}

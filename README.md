@@ -18,7 +18,7 @@ npx braindrop@2.0.0 --offline
 npx braindrop@2.0.0 serve --deep
 ```
 
-To try the same features from a Braindrop checkout, run the CLI directly.
+To try the 2.1 preview from this checkout, run the CLI directly. The commands pinned to 2.0.0 above use the published release.
 
 ```sh
 node src/index.js --offline
@@ -27,7 +27,22 @@ node src/index.js --write --deep --offline
 node src/index.js serve --deep
 ```
 
-The dashboard prints a loopback URL. Select a module to see its imports, callers and related tests. The other views cover licenses, AI references, environment variables, approved knowledge and changes. Stop the server with Ctrl+C.
+Open the printed loopback URL. In the 2.1 preview, **Overview** shows unresolved imports, circular groups, license verdicts, environment gaps and report freshness. Select a card to review the findings. Use **Graph** to search, zoom and pan, then **Inspect module** to see callers, imports, affected tests and import locations. Stop the server with Ctrl+C.
+
+For repositories with a recognized GitHub origin, source links open the committed version at the scanned HEAD. Uncommitted edits can shift line numbers, and unpushed files may be unavailable on GitHub. With other remotes, module references stay in the local explorer. The server has no file-reading route.
+
+### Explain the architecture locally
+
+Run LM Studio with a model loaded. From this checkout, try the following commands with the target directory and model ID of your choice.
+
+```sh
+node src/index.js explain . --preview-prompt
+node src/index.js explain . --model MODEL_ID
+node src/index.js explain . --file src/lib/project.js --model MODEL_ID
+node src/index.js serve . --deep --llm --model MODEL_ID
+```
+
+`explain` works offline and leaves `PROJECT.md` untouched. It sends a bounded selection of project metadata, paths, import locations and change impact to loopback LM Studio. Preview the same prompt with `--preview-prompt`. Omit `--model` when exactly one model is available. In the dashboard, only clicking **Explain with LM Studio** starts inference. Check generated claims against the cited locations. Read the [graph and explanation workflow](docs/WORKFLOWS.md#6-explore-a-repository-and-explain-a-module) for limits and controls.
 
 To inspect a different project, pass its directory as the final argument. Use `node src/index.js --help` for the full command list. Examples below use the `braindrop` executable provided by a local install such as `npm link`.
 
@@ -80,6 +95,8 @@ See [the workflow guide](docs/WORKFLOWS.md) for the audit decision tree, the cha
 `--write` refreshes marked sections and preserves handwritten lessons and surrounding notes. If a pre-existing report has no markers, `--force` adopts it into Notes. Review the diff before committing. Add `.braindrop/` to the target repository's Git ignore rules to keep local snapshots, review queues and caches private. Approved lessons are included in the shared report.
 
 ## Audit dependencies in CI
+
+The 2.1 preview recognizes MPL-2.0 as file-level copyleft with a `watch` verdict. The terminal, dashboard and generated report group matching optional npm platform builds under their parent. Expand the package in **Licenses** to inspect the names. The JSON audit keeps every version, and the policy checks use the full set. Overview uses `auditCoverage.summary` so a direct dependency with a matching lockfile version counts once.
 
 ```sh
 braindrop --deep --strict --fail-unknown --json > braindrop-report.json

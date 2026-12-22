@@ -30,7 +30,31 @@ async function exercise(browser, url, name, width, height) {
   }
   try {
     assert.ok((await page.goto(url)).ok());
+    await page.getByRole("heading", { name: "Repository health" }).waitFor();
+    assert.equal(await page.locator(".health-item").count(), 4);
+    await checkLayout();
+    await shot("overview-" + name);
+    await page.getByRole("button", { name: "Explore graph" }).click();
+    const graph = page.locator(".repo-viewport");
+    await graph.waitFor();
+    assert.ok(await graph.locator(".repo-node").count() > 10);
+    assert.ok(await graph.locator(".repo-edge").count() > 10);
+    await checkLayout();
+    await shot("graph-" + name);
+    const start = await graph.getAttribute("viewBox");
+    await page.getByRole("button", { name: "Zoom in" }).click();
+    assert.notEqual(await graph.getAttribute("viewBox"), start);
+    await page.getByRole("button", { name: "Fit graph" }).click();
+    assert.equal(await graph.getAttribute("viewBox"), start);
+    await page.getByRole("searchbox", { name: "Find a module" }).fill("src/lib/project.js");
+    assert.equal(await page.locator(".repo-current").textContent(), "src/lib/project.js");
+    await page.getByRole("button", { name: "Inspect module", exact: true }).click();
     await page.locator(".map .focus").waitFor();
+    assert.equal(await page.locator(".panel h2").textContent(), "src/lib/project.js");
+    if (process.env.GITHUB_ACTIONS) {
+      const source = page.locator(".locations a.source").first();
+      assert.match(await source.getAttribute("href"), /^https:\/\/github\.com\/[^/]+\/[^/]+\/blob\/[a-f0-9]{40}\/.*#L\d+$/);
+    }
     await checkLayout();
     const side = await page.locator("aside").boundingBox();
     const panel = await page.locator(".panel").boundingBox();

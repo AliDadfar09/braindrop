@@ -40,6 +40,9 @@ function classifySingle(id) {
       ? { level: "watch", label: "weak copyleft (library linking)", flags: [{ code: "WEAK_COPYLEFT", note: "review modification and linking conditions" }] }
       : { level: "risk", label: "strong copyleft", flags: [{ code: "COPYLEFT", note: "review distribution and linking conditions" }] };
   }
+  if (key === "mpl-2.0" || /^mozilla public license (?:version )?2\.0$/.test(key))
+    return { level: "watch", label: "file-level copyleft",
+      flags: [{ code: "FILE_COPYLEFT", note: "review source availability for MPL-covered files and changes when distributing" }] };
   if (/commons\s+clause/i.test(key))
     return { level: "risk", label: "commercial restriction addendum", flags: [{ code: "COMMERCIAL_RESTRICTION", note: "no-sell clause on top of the base license" }] };
   if (key === "unlicensed" || /see\s+license\s+in/i.test(key))
@@ -107,6 +110,37 @@ export function summarize(results) {
   const counts = { ok: 0, watch: 0, risk: 0, unknown: 0 };
   for (const r of results) counts[r.level]++;
   return counts;
+}
+
+// Group only for display. Policy checks, coverage counts and JSON use the original rows.
+export function groupLicenseFindings(rows) {
+  const eligible = r => r.level === "watch" && r.ecosystem === "npm" && r.resolution === "locked" &&
+    r.version && r.licenseId && r.source;
+  const key = (r, name) => JSON.stringify([name, r.version, r.type, r.source, r.sources,
+    r.licenseId, r.label, r.flags, r.fetch?.origin]);
+  const parents = new Map();
+  for (const row of rows) {
+    if (eligible(row) && !row.platformFor) parents.set(key(row, row.name), row);
+  }
+  const grouped = new Map();
+  const visible = rows.filter(row => {
+    if (!row.platformFor || !eligible(row)) return true;
+    const parent = parents.get(key(row, row.platformFor));
+    if (!parent) return true;
+    if (!grouped.has(parent)) grouped.set(parent, [parent.name]);
+    grouped.get(parent).push(row.name);
+    return false;
+  });
+  return visible.map(row => grouped.has(row) ? { ...row, variants: grouped.get(row) } : row);
+}
+
+export function platformSummary(row) {
+  const count = (row.variants?.length ?? 1) - 1;
+  return count > 0 ? " + " + count + " platform variant" + (count === 1 ? "" : "s") : "";
+}
+
+export function reviewFindings(flagged) {
+  return groupLicenseFindings(flagged).sort((a, b) => Number(b.level === "risk") - Number(a.level === "risk"));
 }
 
 export const ICONS = { ok: "✅", watch: "🟡", risk: "🔴", unknown: "❓" };

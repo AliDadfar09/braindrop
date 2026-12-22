@@ -8,9 +8,10 @@ import { analyzeSource } from "./graph-source.js";
 const parsedFiles = new WeakMap();
 
 const JS_EXT = [".js", ".ts", ".tsx", ".jsx", ".mjs", ".mts", ".cjs", ".cts"];
+const REQUIRE_EXT = [...JS_EXT, ".json"];
 const LANGUAGE = new Map([
   ...JS_EXT.map(ext => [ext, ext.includes("t") ? "TypeScript" : "JavaScript"]),
-  [".py", "Python"], [".rs", "Rust"], [".go", "Go"],
+  [".py", "Python"], [".rs", "Rust"], [".go", "Go"], [".json", "JSON"],
 ]);
 const FRAMEWORKS = new Map(Object.entries({
   express: "Express", fastify: "Fastify", koa: "Koa", next: "Next.js", react: "React",
@@ -25,15 +26,17 @@ const DATABASES = new Map(Object.entries({
   sqlalchemy: "SQLAlchemy", "github.com/lib/pq": "PostgreSQL",
 }));
 
-function findJs(mod, nodes) {
+function findJs(mod, nodes, kind) {
   if (nodes.has(mod)) return mod;
   const ext = path.extname(mod);
+  if (ext === ".json") return;
   if ([".js", ".mjs", ".cjs", ".jsx"].includes(ext)) {
     const ts = mod.slice(0, -ext.length) + ext.replace("j", "t");
     return [ts, ts + "x"].find(p => nodes.has(p));
   }
-  for (const suffix of JS_EXT) if (nodes.has(mod + suffix)) return mod + suffix;
-  for (const suffix of JS_EXT) {
+  const extensions = kind === "require" ? REQUIRE_EXT : JS_EXT;
+  for (const suffix of extensions) if (nodes.has(mod + suffix)) return mod + suffix;
+  for (const suffix of extensions) {
     const index = path.join(mod, "index" + suffix);
     if (nodes.has(index)) return index;
   }
@@ -207,14 +210,16 @@ export function buildArchitecture(root, files) {
       goSources.get(dir).push(file);
     }
   }
-  graph.nodes = [...nodes.values()];
   for (const file of included) {
-    if (!nodes.has(file.path) && file.scope !== "test" && !file.path.endsWith(".lock"))
+    if ((!nodes.has(file.path) || file.path.endsWith(".json")) && file.scope !== "test" && !file.path.endsWith(".lock"))
       registerProject(file, graph, nodes, projects, goModules);
   }
+  // JSON is data. Keep it available for resolution, never analyze it as code, and
+  // only publish nodes named by an import or an explicit package entry point.
+  const referencedJSON = new Set(graph.entrypoints.map(e => e.path));
   for (const file of included) {
     const from = file.path, node = nodes.get(from);
-    if (!node) continue;
+    if (!node || node.language === "JSON") continue;
     const directory = path.dirname(from), test = node.scope === "test";
     const parsed = parsedFiles.get(file) ?? analyzeSource(file.text, node.language);
     parsedFiles.set(file, parsed);
@@ -245,16 +250,17 @@ export function buildArchitecture(root, files) {
         const mod = path.join(base, id);
         resolved = [[mod + ".rs", path.join(mod, "mod.rs")].find(p => nodes.has(p))];
       } else if (local) {
-        resolved = [findJs(path.join(directory, id), nodes)];
+        resolved = [findJs(path.join(directory, id), nodes, kind)];
       } else if (projects.has(packageName)) {
         local = true;
         const pkg = projects.get(packageName);
-        if (pkg) resolved = [id === packageName ? pkg.entry : findJs(path.join(pkg.dir, id.slice(packageName.length)), nodes)];
+        if (pkg) resolved = [id === packageName ? pkg.entry : findJs(path.join(pkg.dir, id.slice(packageName.length)), nodes, kind)];
       }
       resolved = resolved.filter(Boolean);
       for (const to of resolved) {
         if (links.has(to)) continue;
         links.add(to);
+        if (to.endsWith(".json")) referencedJSON.add(to);
         graph.edges.push({ from, to, line, kind });
       }
       if (!resolved.length && local) graph.unresolved.push({ path: from, line, specifier: id });
@@ -270,6 +276,7 @@ export function buildArchitecture(root, files) {
       }
     }
   }
+  graph.nodes = [...nodes.values()].filter(n => n.language !== "JSON" || referencedJSON.has(n.path));
   graph.cycles = cycleGroups(graph.edges);
   return graph;
 }
@@ -327,9 +334,10 @@ function moduleDiagram(graph) {
 
 export function renderArchitecture(graph) {
   if (!graph?.nodes?.length && !graph?.services?.length) return "No supported source modules or service declarations found in the scanned files.";
+  const count = (items, name) => items.length + " " + name + (items.length === 1 ? "" : "s");
   const parts = [
-    `Static analysis found **${graph.nodes.length} modules** and **${graph.edges.length} internal imports**, including tests. ` +
-    `${graph.unresolved.length} local references could not be resolved. Dynamic names and project-specific aliases may be missed.`,
+    `Static analysis found **${count(graph.nodes, "module")}** and **${count(graph.edges, "internal import")}**, including tests. ` +
+    `${count(graph.unresolved, "local reference")} could not be resolved. Dynamic names and project-specific aliases may be missed.`,
   ];
   const list = (title, values, format, limit = 6) => {
     if (!values.length) return;

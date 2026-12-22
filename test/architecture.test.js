@@ -6,6 +6,85 @@ const file = (path, text, scope = "runtime") => ({ path, text, scope });
 const graphOf = (...files) => buildArchitecture(".", files);
 const node = (graph, path) => graph.nodes.find(n => n.path === path);
 
+test("JSON imports become data leaves with reverse impact and no retained values", () => {
+  const g = graphOf(
+    file("package.json", '{"name":"example","version":"1.0.0","privateValue":"omit-me"}', "config"),
+    file("src/cli.ts", 'const require = createRequire(import.meta.url);\nconst version = require("../package.json").version;'),
+    file("test/cli.test.ts", 'import "../src/cli.js";', "test"),
+    file("tsconfig.json", "{}", "config"),
+    file("package-lock.json", "{}", "config"),
+  );
+  assert.deepEqual(g.unresolved, []);
+  assert.equal(g.nodes.length, 3);
+  assert.deepEqual(node(g, "package.json"), { path: "package.json", scope: "config", language: "JSON", exports: [] });
+  assert.deepEqual(g.services.map(s => s.name), ["example"]);
+  assert.deepEqual(g.edges[0], { from: "src/cli.ts", to: "package.json", line: 2, kind: "require" });
+  const impact = analyzeImpact(g, "./package.json");
+  assert.equal(impact.found, true);
+  assert.deepEqual(impact.dependents, ["src/cli.ts"]);
+  assert.deepEqual(impact.affected, ["src/cli.ts", "test/cli.test.ts"]);
+  assert.deepEqual(impact.tests, ["test/cli.test.ts"]);
+  assert.doesNotMatch(JSON.stringify(g), /omit-me|tsconfig\.json|package-lock\.json/);
+});
+
+test("JSON import attributes, assertions, dynamic literals and workspace paths resolve once", () => {
+  const g = graphOf(
+    file("entry.mjs", `import config from "./config.json" with { type: "json" };
+import "./config.json" assert { type: "json" };
+import data from "./data.json" assert { type: "json" };
+const table = import("./table.json", { with: { type: "json" } });
+export { default as pkg } from "@app/lib/package.json" with { type: "json" };
+import("./" + key + ".json");`),
+    file("config.json", "{}", "config"), file("data.json", "{}", "config"),
+    file("table.json", '{"fake":"require(\\"pg\\")"}', "config"),
+    file("lib/package.json", '{"name":"@app/lib"}', "config"),
+  );
+  assert.deepEqual(g.unresolved, []);
+  assert.deepEqual(g.edges.map(e => [e.to, e.kind, e.line]), [
+    ["config.json", "import", 1], ["data.json", "import", 3],
+    ["table.json", "dynamic", 4], ["lib/package.json", "re-export", 5],
+  ]);
+  assert.deepEqual(g.databases, []);
+  assert.deepEqual(g.cycles, []);
+  assert.match(renderArchitecture(g), /5 modules\*\* and \*\*4 internal imports/);
+});
+
+test("a workspace can declare a JSON entry point without adding its entire manifest", () => {
+  const files = [
+    file("lib/package.json", '{"name":"@app/lib","exports":"./config.json"}', "config"),
+    file("lib/config.json", "{}", "config"),
+  ];
+  const declared = graphOf(...files);
+  assert.deepEqual(declared.nodes.map(n => n.path), ["lib/config.json"]);
+  assert.deepEqual(declared.entrypoints.map(e => e.path), ["lib/config.json"]);
+  const imported = graphOf(...files, file("run.js", 'require("@app/lib");'));
+  assert.deepEqual(imported.edges.map(e => e.to), ["lib/config.json"]);
+  assert.match(renderArchitecture(imported), /2 modules\*\* and \*\*1 internal import\*\*/);
+});
+
+test("missing and excluded JSON targets stay unresolved across cached scans", () => {
+  const fileWithImports = file("run.js", 'require("./missing.json");\nimport "./docs/help.json";\nimport "../external.json";');
+  const skipped = [file("docs/help.json", "{}", "docs"), file("../external.json", "{}"), file("missing.json.ts", "")];
+  const g = graphOf(fileWithImports, ...skipped);
+  assert.deepEqual(g.edges, []);
+  assert.deepEqual(g.unresolved.map(r => r.specifier), ["./missing.json", "./docs/help.json", "../external.json"]);
+  const found = graphOf(fileWithImports, ...skipped, file("missing.json", "{}", "config"));
+  assert.deepEqual(found.edges.map(e => e.to), ["missing.json"]);
+  assert.equal(graphOf(fileWithImports, ...skipped).unresolved.length, 3);
+  assert.match(renderArchitecture(graphOf(file("entry.js", 'require("./absent.json")'))), /1 module\*\* and \*\*0 internal imports.*1 local reference could not be resolved/);
+});
+
+test("only CommonJS infers JSON extensions and JavaScript files keep priority", () => {
+  const g = graphOf(
+    file("entry.cjs", 'require("./one"); require("./two"); require("./three");'),
+    file("other.mjs", 'import "./two";'),
+    file("one.js", ""), file("one.json", "{}"), file("two.json", "{}"), file("three/index.json", "{}"),
+  );
+  assert.deepEqual(g.edges.map(e => e.to), ["one.js", "two.json", "three/index.json"]);
+  assert.equal(node(g, "one.json"), undefined);
+  assert.deepEqual(g.unresolved, [{ path: "other.mjs", line: 1, specifier: "./two" }]);
+});
+
 test("workspace entry points, literal routes and framework/driver imports carry line evidence", () => {
   const g = graphOf(
     file("apps/api/package.json", `{

@@ -183,3 +183,32 @@ flowchart TD
 `check` uses the source fingerprint and managed section digest embedded in the report. Handwritten lessons and notes can change without triggering a refresh. A fresh checkout can check the report immediately. File-by-file `diff` and local configuration comparisons need a local baseline from `--write`. Git history, online provider results and the optional narrative can change independently of those fingerprints.
 
 The scanner skips symlinks, selected build directories, generated reports and Git-ignored files in a Git worktree. The default budgets are 10,000 supported files, 64 MiB total and a depth of 32 directories. Individual files have a 1 MiB limit, raised to 16 MiB for recognized manifests and lockfiles. Inspect `coverage.skipped` and `auditCoverage.issues` when results seem incomplete.
+
+## 6. Explore a repository and explain a module
+
+Run `node src/index.js serve --deep`. The dashboard uses a local scan. Arrows in **Graph** point from the importing file to the dependency. A literal `require("../package.json")` can point to a JSON leaf. Only referenced JSON files and JSON entry points appear as modules.
+
+```mermaid
+flowchart TD
+    A[Offline scan] --> B[Health overview]
+    B --> C[Search dependency graph]
+    B --> D[Review license findings]
+    C --> E[Inspect module]
+    E --> F[Trace affected tests]
+    E --> G[Open import location]
+    G --> H{GitHub origin?}
+    H -->|Yes| I[Committed source line]
+    H -->|No| J[Local module or path]
+    E --> K{Local AI enabled?}
+    K -->|Yes| L[Request explanation]
+    L --> M[Select scan evidence]
+    M --> N[Loopback LM Studio]
+    N --> O[Compare answer with evidence]
+    K -->|No| F
+```
+
+Search by path and press Enter to advance through matches. Drag to pan or focus the graph and use the arrow keys. Use `+` and `-` to zoom and `0` to fit. Select **Inspect module** to follow individual import locations. Above 500 modules or 2,000 distinct links, the initial view focuses on neighbors. **Folders** summarizes the whole graph in up to 40 groups. Search still covers every module.
+
+To enable on-demand explanations, start `node src/index.js serve --deep --llm --model MODEL_ID`. **Overview** explains the project and **Architecture** explains the selected module. The browser can request a module already in the scan. The server controls the prompt, model and loopback endpoint. Only one explanation runs at a time. Rescanning clears displayed explanations.
+
+Run `node src/index.js explain --file src/lib/project.js --preview-prompt` to inspect the evidence before inference. Remove `--preview-prompt` to request an explanation. File contents, script bodies, environment values and lesson text are excluded. Static imports can suggest relationships but cannot prove execution order.

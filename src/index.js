@@ -3,10 +3,12 @@ import { execFileSync } from "node:child_process";
 import { redactSecrets } from "./lib/llm.js";
 import { parseArgs } from "node:util";
 import { realpathSync, statSync } from "node:fs";
-import { resolve, relative, basename } from "node:path";
+import { resolve, relative, basename, sep } from "node:path";
 import { setTimeout as wait } from "node:timers/promises";
 import { createScanner, version } from "./lib/project.js";
+import { buildArchitecturePrompt, explainArchitecture } from "./lib/explain.js";
 import { analyzeImpact } from "./lib/architecture.js";
+import { platformSummary, reviewFindings } from "./lib/licenses.js";
 import { checkName } from "./lib/trademark.js";
 import { initAgents } from "./lib/agents.js";
 import {
@@ -22,6 +24,7 @@ const HELP = `Braindrop ${version} · repository context and dependency reports
 
 Usage
   braindrop [scan] [dir] [options]       Inspect the current project or a directory
+  braindrop explain [dir] [--file path]  Explain the architecture with local LM Studio
   braindrop impact <file> [dir]          Find dependent modules, routes and tests
   braindrop workspaces [dir]             Summarize each service and package
   braindrop diff [dir]                   Compare with the last local write
@@ -48,7 +51,8 @@ Options
   --fail-unknown       Also exit 1 for an incomplete audit or truncated scan
   --offline            Skip external APIs. Explicit local model requests are allowed
   --no-trademark       Skip automatic name lookups on write
-  --llm                Add an optional narrative with --write
+  --llm                Add a narrative with --write or enable LM Studio in serve
+  --file PATH          Focus explain on a project-relative module
   --provider NAME      openai | anthropic | lmstudio | ollama | custom
   --model ID           Select a model
   --base-url URL       Explicit inference endpoint for local or custom providers
@@ -73,7 +77,7 @@ function parse(args) {
     "allow-record",
     "check-name",
   ];
-  const strings = ["provider", "model", "base-url", "agent", "project", "kind", "port", "interval"];
+  const strings = ["provider", "model", "base-url", "agent", "project", "kind", "port", "interval", "file"];
   const options = Object.fromEntries([
     ...flags.map((k) => [k, { type: "boolean" }]),
     ...strings.map((k) => [k, { type: "string" }]),
@@ -142,8 +146,12 @@ function summary(report) {
   if (lockStats?.deep) {
     const { ok, watch, risk, unknown, flagged } = lockStats.deep;
     lines.push("Deep audit    " + ok + " OK · " + watch + " watch · " + risk + " risk · " + unknown + " unknown");
-    for (const d of flagged.slice(0, 20))
-      lines.push("  " + d.level + " · " + d.name + "@" + d.version + " · " + d.label);
+    const findings = reviewFindings(flagged);
+    for (const d of findings.slice(0, 20))
+      lines.push("  " + d.level + " · " + d.name + "@" + d.version + platformSummary(d) +
+        " · " + (d.licenseId ? d.licenseId + " · " : "") + d.label);
+    if (findings.length > 20)
+      lines.push("  Showing 20 of " + findings.length + " findings. Use --json for the full list.");
   }
   if (!auditCoverage.complete)
     lines.push(
@@ -184,6 +192,7 @@ async function main() {
     "check",
     "watch",
     "impact",
+    "explain",
     "workspaces",
     "init",
     "lesson",
@@ -197,7 +206,11 @@ async function main() {
   const root = realpathSync(resolve(args.shift() || "."));
   if (args.length || !statSync(root).isDirectory()) throw Error("Expected one project directory. See --help.");
   const preview = v["preview-prompt"];
-  if ((v.write && cmd !== "scan") || (preview && (v.write || cmd !== "scan")) || (v.llm && !(v.write || preview)))
+  if (v.file !== undefined && cmd !== "explain") throw Error("Use --file with explain.");
+  if ((cmd === "explain" || (cmd === "serve" && v.llm)) && v.provider && v.provider !== "lmstudio")
+    throw Error("Architecture explanations use local LM Studio only.");
+  if ((v.write && cmd !== "scan") || (preview && (v.write || !["scan", "explain"].includes(cmd))) ||
+      (v.llm && !(v.write || preview || cmd === "serve" || cmd === "explain")))
     throw Error("Use --write [--llm] with scan, or --preview-prompt on its own.");
   if (cmd === "init") return print(initAgents(root, v.agent));
   if (cmd === "lesson") {
@@ -246,7 +259,7 @@ async function main() {
     deep: v.deep,
     llm: v.llm,
     verifyModels: v["verify-models"],
-    preview,
+    preview: preview && cmd === "scan",
     provider: v.provider,
     model: v.model,
     baseUrl: v["base-url"],
@@ -255,9 +268,13 @@ async function main() {
     const { serveMcp } = await import("./lib/mcp.js");
     return serveMcp({ root, version, scan, allowRecord: v["allow-record"] });
   }
+  const explain = (report, file) => explainArchitecture(report, { file, model: v.model, baseUrl: v["base-url"] });
   if (cmd === "serve") {
-    const { serveDashboard } = await import("./lib/dashboard.js");
-    const server = await serveDashboard({ port: number(v.port ?? 4173, 0, 65535), scan });
+    const { serveDashboard, githubSourceBase } = await import("./lib/dashboard.js");
+    const server = await serveDashboard({
+      port: number(v.port ?? 4173, 0, 65535), scan,
+      sourceBase: () => githubSourceBase(root), explain: v.llm ? explain : undefined,
+    });
     return print("http://127.0.0.1:" + server.address().port);
   }
   if (cmd === "watch") {
@@ -277,6 +294,16 @@ async function main() {
     (v["fail-unknown"] && (!report.auditCoverage.complete || report.coverage.truncated))
   )
     process.exitCode = 1;
+  if (cmd === "explain") {
+    const file = v.file === undefined ? undefined : relative(root, resolve(root, v.file)).split(sep).join("/");
+    if (preview) {
+      const prompt = buildArchitecturePrompt(report, file);
+      return print(v.json ? { prompt } : prompt);
+    }
+    const result = await explain(report, file);
+    if (!result.ok) process.exitCode = 1;
+    return print(v.json ? result : result.ok ? result.text : result.error + ". " + result.hint);
+  }
   if (cmd === "impact") {
     if (!arg) throw Error("Supply a module path relative to the project.");
     const impact = analyzeImpact(report.architecture, relative(root, resolve(root, arg)));

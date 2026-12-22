@@ -44,6 +44,51 @@ test("deep strict checks the locked child, emits one JSON document and accounts 
   assert.equal(deep.lockStats.deep.ok, 2);
   json(1, "--deep", "--offline", "--fail-unknown");
 });
+test("deep summaries group verified platform variants while JSON retains every finding", (t) => {
+  const { put, get, run, json } = fixture(t);
+  const pkg = { version: "1.33.0", license: "MPL-2.0" };
+  const platform = { ...pkg, os: ["linux"], cpu: ["x64"], optional: true };
+  put("package.json", { name: "demo" });
+  put("package-lock.json", {
+    lockfileVersion: 3,
+    packages: {
+      "node_modules/lightningcss-linux-x64-gnu": platform,
+      "node_modules/lightningcss": { ...pkg, optionalDependencies: {
+        "lightningcss-linux-x64-gnu": pkg.version,
+        "lightningcss-linux-x64-musl": pkg.version,
+        "lightningcss-plugins": pkg.version,
+        "lightningcss-linux-custom": pkg.version,
+        "lightningcss-linux-metadata": pkg.version,
+        "lightningcss-linux-range": "^1.33.0",
+      } },
+      "node_modules/lightningcss-linux-x64-musl": platform,
+      "node_modules/lightningcss-linux-custom": { ...platform, license: "GPL-3.0-only" },
+      "node_modules/lightningcss-plugins": platform,
+      "node_modules/lightningcss-linux-metadata": pkg,
+      "node_modules/lightningcss-linux-range": platform,
+      "node_modules/lightningcss-linux-lookalike": platform,
+    },
+  });
+  const args = ["--offline", "--deep", "--strict", "--fail-unknown"];
+  const result = run(...args, "--write");
+  assert.equal(result.status, 1);
+  for (const text of [result.stdout, get("PROJECT.md")]) {
+    assert.match(text, /lightningcss@1\.33\.0.*2 platform variants.*MPL-2\.0.*file-level copyleft/);
+    assert.doesNotMatch(text, /lightningcss-linux-x64-/);
+    assert.match(text, /lightningcss-plugins@/);
+    assert.match(text, /lightningcss-linux-lookalike@/);
+    assert.match(text, /lightningcss-linux-custom@/);
+    assert.match(text, /lightningcss-linux-metadata@/);
+    assert.match(text, /lightningcss-linux-range@/);
+  }
+  const report = json(1, ...args);
+  assert.equal(report.lockStats.deep.rows.length, 8);
+  assert.equal(report.lockStats.deep.flagged.length, 8);
+  assert.equal(report.lockStats.deep.watch, 7);
+  assert.equal(report.lockStats.deep.risk, 1);
+  assert.equal(report.risks[0].name, "lightningcss-linux-custom");
+});
+
 test("help, version, option parsing and offline prompt preview are side-effect free", (t) => {
   const { dir, put, run, json } = fixture(t);
   assert.equal(run("-v").stdout.trim(), version);
@@ -183,4 +228,18 @@ test("Git ignores apply to descriptions and scripts, proposed fixes require appr
   assert.equal(json(0, "lesson", "list")[0].id, id);
   json(0, "-w", "--offline");
   assert.match(get("PROJECT.md"), /use resolved versions/);
+});
+
+test("explain previews import evidence without writing or contacting a model", t => {
+  const { put, json, dir } = fixture(t);
+  put("package.json", { name: "application", scripts: { start: "hidden-command" } });
+  put("index.js", 'const pkg = require("./package.json");');
+  const { prompt } = json(0, "explain", ".", "--file", "./package.json", "--preview-prompt");
+  assert.match(prompt, /index\.js:1 imports package\.json/);
+  assert.doesNotMatch(prompt, /hidden-command/);
+  assert.equal(existsSync(join(dir, "PROJECT.md")), false);
+  assert.match(json(2, "explain", "--file", "../missing.js", "--preview-prompt").error, /Choose a module/);
+  assert.match(json(2, "explain", "--provider", "openai").error, /local LM Studio/);
+  assert.match(json(2, "serve", "--llm", "--provider", "custom").error, /local LM Studio/);
+  assert.equal(json(1, "explain", "--base-url", "https://example.org/v1").ok, false);
 });
