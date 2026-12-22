@@ -34,3 +34,32 @@ jobs:
           cp -R src package.json "$RUNNER_TEMP/braindrop-example/"
           node src/index.js --offline --deep --write "$RUNNER_TEMP/braindrop-example"
           node src/index.js check --deep "$RUNNER_TEMP/braindrop-example"
+  dashboard:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Unpack the npm release candidate
+        run: |
+          filename=$(npm pack --pack-destination "$RUNNER_TEMP" --ignore-scripts --silent)
+          tar xzf "$RUNNER_TEMP/$filename" -C "$RUNNER_TEMP"
+      - name: Install Chromium outside the package
+        run: |
+          npm install --prefix "$RUNNER_TEMP/browser" --ignore-scripts --no-fund --no-audit playwright@1.56.1
+          "$RUNNER_TEMP/browser/node_modules/.bin/playwright" install --with-deps chromium
+      - name: Check desktop and mobile dashboard
+        run: |
+          PLAYWRIGHT_DIR="$RUNNER_TEMP/browser" ARTIFACT_DIR="$RUNNER_TEMP/dashboard-screens" \
+            BRAINDROP_CLI="$RUNNER_TEMP/package/src/index.js" node test/e2e/dashboard.mjs
+      - name: Save dashboard screenshots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: dashboard-screenshots
+          path: ${{ runner.temp }}/dashboard-screens/*.png
+          retention-days: 7

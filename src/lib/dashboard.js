@@ -52,6 +52,7 @@ export function dashboardHandler(scan) {
         (origin && origin !== "http://" + host) ||
         ![undefined, "none", "same-origin"].includes(req.headers["sec-fetch-site"])) return send(403, "Forbidden");
     if (!["GET", "HEAD"].includes(req.method)) return send(405, "Read-only dashboard");
+    if (req.url === "/favicon.ico") return send(204, "");
     try {
       if (req.url === "/api/report") {
         pending ??= Promise.resolve().then(scan).then(publicReport).finally(() => { pending = null; });

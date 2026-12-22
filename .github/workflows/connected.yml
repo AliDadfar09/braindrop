@@ -1,0 +1,88 @@
+name: Connected release checks
+
+on:
+  workflow_dispatch:
+  pull_request:
+    branches: [main]
+    paths:
+      - .github/workflows/connected.yml
+      - test/e2e/connected.mjs
+
+permissions:
+  contents: read
+
+jobs:
+  live:
+    if: github.event_name == 'workflow_dispatch' || (github.event.pull_request.number == 1 && github.event.pull_request.head.repo.full_name == github.repository)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        target: [metadata, lmstudio, ollama]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Prepare the npm package
+        run: |
+          filename=$(npm pack --pack-destination "$RUNNER_TEMP" --ignore-scripts --silent)
+          tar xzf "$RUNNER_TEMP/$filename" -C "$RUNNER_TEMP"
+          echo "BRAINDROP_CLI=$RUNNER_TEMP/package/src/index.js" >> "$GITHUB_ENV"
+      - name: Query public package registries and Hugging Face
+        if: matrix.target == 'metadata'
+        run: |
+          npm view braindrop version dist-tags --json
+          node test/e2e/connected.mjs metadata
+      - name: Configure headless LM Studio
+        if: matrix.target == 'lmstudio'
+        run: |
+          curl --retry 3 -fsSL https://lmstudio.ai/install.sh -o "$RUNNER_TEMP/install-lms.sh"
+          bash "$RUNNER_TEMP/install-lms.sh"
+          export PATH="$HOME/.lmstudio/bin:$PATH"
+          lms daemon up
+          lms runtime get llama.cpp --yes
+          lms get "https://huggingface.co/bartowski/Qwen2.5-0.5B-Instruct-GGUF@Q4_K_M" --yes
+          lms load Qwen2.5-0.5B-Instruct --gpu off --identifier braindrop-test --context-length 4096 --yes
+          lms server start --port 1234 --bind 127.0.0.1
+      - name: Generate and preserve analysis with LM Studio
+        if: matrix.target == 'lmstudio'
+        run: node test/e2e/connected.mjs lmstudio --model braindrop-test
+      - name: Start Ollama on loopback
+        if: matrix.target == 'ollama'
+        run: |
+          docker run -d --name ollama -p 127.0.0.1:11434:11434 ollama/ollama
+          curl --retry 10 --retry-connrefused --retry-delay 1 -fsS http://127.0.0.1:11434/api/version
+          docker exec ollama ollama pull qwen2.5:0.5b
+      - name: Generate and preserve analysis with Ollama
+        if: matrix.target == 'ollama'
+        run: node test/e2e/connected.mjs ollama --model qwen2.5:0.5b
+      - name: Check the hosted OpenAI-compatible protocol over HTTPS
+        if: matrix.target == 'ollama'
+        run: |
+          # Only the client container can reach this isolated HTTPS gateway.
+          docker network create --internal inference
+          docker network connect inference ollama
+          mkdir "$RUNNER_TEMP/gateway"
+          cd "$RUNNER_TEMP/gateway"
+          openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj /CN=inference.test \
+            -addext "subjectAltName=DNS:inference.test" -keyout key.pem -out cert.pem
+          cat > default.conf <<'NGINX'
+          server {
+            listen 443 ssl;
+            ssl_certificate /etc/nginx/conf.d/cert.pem;
+            ssl_certificate_key /etc/nginx/conf.d/key.pem;
+            location /v1/ {
+              proxy_read_timeout 90;
+              proxy_pass http://ollama:11434;
+            }
+          }
+          NGINX
+          docker run -d --network inference --name inference.test -v "$PWD:/etc/nginx/conf.d:ro" nginx:alpine
+          docker run --rm --network inference -v "$PWD/cert.pem:/cert.pem:ro" \
+            -v "$RUNNER_TEMP/package:/package:ro" -v "$GITHUB_WORKSPACE/test/e2e:/test:ro" \
+            -e NODE_EXTRA_CA_CERTS=/cert.pem -e BRAINDROP_CLI=/package/src/index.js \
+            node:24-alpine node /test/connected.mjs custom --base-url https://inference.test/v1 --model qwen2.5:0.5b

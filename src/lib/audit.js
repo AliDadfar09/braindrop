@@ -9,9 +9,14 @@ import { lockNames, parseLockfile } from "./lockfile.js";
 import { fetchLicense, fetchAllWith } from "./npmfetch.js";
 import { fetchPyPi } from "./pypi.js";
 import { fetchCrate } from "./crates.js";
-import { classifyLicense, summarize } from "./licenses.js";
+import { satisfiesNpm } from "./version.js";
+import { classifyLicense, normalizeLicenseField, summarize } from "./licenses.js";
 
-const identity = (d) => JSON.stringify([d.ecosystem, d.name, d.version || null, d.version ? null : d.range]);
+function identity(d) {
+  const key = [d.ecosystem, d.name, d.version || null, d.version ? null : d.range];
+  if (d.conflictingLicense !== undefined) key.push(d.conflictingLicense);
+  return JSON.stringify(key);
+}
 const normalize = (ecosystem, name) => ecosystem === "pypi" ? name.toLowerCase().replace(/[-_.]+/g, "-") : name;
 
 function pin(ecosystem, spec) {
@@ -63,7 +68,11 @@ function readProject(root, manifestPaths, files, report) {
       const dir = posix.dirname(file);
       if (!lockNames.has(posix.basename(file))) {
         const project = parseManifest(file, text, issue);
-        if (project) manifests.push({ file, dir, ...project });
+        if (project) {
+          const spec = project.ecosystem === "npm" && JSON.parse(text).workspaces;
+          const workspaces = Array.isArray(spec) ? spec : spec?.packages;
+          manifests.push({ file, dir, ...project, workspaces: Array.isArray(workspaces) ? workspaces : [] });
+        }
         else issue("Unsupported manifest");
         continue;
       }
@@ -81,11 +90,30 @@ function readProject(root, manifestPaths, files, report) {
   return { manifests, locks };
 }
 
+// Restrict implicit workspace matches to declared npm workspace members.
+// An unrelated package.json in another subtree is not a local resolution.
+function member(root, directory) {
+  if (directory === root.dir) return true;
+  const parts = posix.relative(root.dir, directory).split("/");
+  if (parts[0] === "..") return false;
+  return root.workspaces.some(pattern => {
+    if (typeof pattern !== "string") return false;
+    const segments = posix.normalize(pattern).replace(/\/$/, "").split("/");
+    return segments.length === parts.length && segments.every((s, i) => s === "*" || s === parts[i]);
+  });
+}
+
 function declarations(manifests, locks, report) {
   const rows = [];
-  const locals = new Map(manifests.filter(m => m.name).map(m => [m.name, m]));
+  const roots = manifests.filter(m => m.workspaces.length).sort((a, b) => b.dir.length - a.dir.length);
+  const locals = new Map();
+  for (const m of manifests) if (m.name) {
+    if (!locals.has(m.name)) locals.set(m.name, []);
+    locals.get(m.name).push(m);
+  }
   for (const manifest of manifests) {
     const { ecosystem, file, dir } = manifest;
+    const workspaceRoot = ecosystem === "npm" && roots.find(root => member(root, dir));
     const nearby = locks.filter(l => l.ecosystem === ecosystem &&
       (l.dir === "." || dir === l.dir || dir.startsWith(l.dir + "/")));
     const lock = nearby[0];
@@ -95,17 +123,42 @@ function declarations(manifests, locks, report) {
       const name = normalize(ecosystem, alias ? alias[1] : dep.name);
       const range = alias ? alias[2] || "*" : dep.range;
       const pinned = pin(ecosystem, range);
-      const local = ecosystem === "npm" && locals.get(name);
-      const workspace = local && (dep.range.startsWith("workspace:") || (!pinned || pinned === local.version));
+      const explicit = ecosystem === "npm" && range.startsWith("workspace:");
+      const candidates = ecosystem === "npm" ? locals.get(name) : null;
       const linked = /^(?:file:|link:|workspace:|git|https?:|local-or-custom|npm:|[./])|\//i.test(range);
-      let match = lock && lockedVersion(lock, dir, name, range, pinned, alias && dep.name);
+      // A registry install can coexist with a local package of the same name.
+      // Keep that install for deep scans, never as the target of workspace:.
+      let match = !explicit && lock && lockedVersion(lock, dir, name, range, pinned, alias && dep.name);
+      let incompatible = false;
+      if (match && !pinned && ecosystem === "npm" && !linked) {
+        const compatible = satisfiesNpm(match.version, range);
+        if (compatible == null) report(file, "Cannot verify the declared range for " + name);
+        if (compatible === false) {
+          report(file, "Locked version falls outside the declared range for " + name);
+          match = null;
+          incompatible = true;
+        }
+      }
       if (match && pinned && match.version !== pinned) {
         report(file, `Pin and lock disagree for ${name}. Auditing the declared pin separately`);
         match = null;
       }
-      const localProject = workspace && !match;
+      let local;
+      if (!match && candidates && (!linked || explicit)) {
+        const available = candidates.filter(m => m !== manifest &&
+          (workspaceRoot ? member(workspaceRoot, m.dir) : explicit));
+        const spec = explicit ? range.slice("workspace:".length) : range;
+        const compatible = available.filter(m => (explicit && /^[*~^]$/.test(spec)) ||
+          (pinned ? pinned === m.version : satisfiesNpm(m.version, spec) === true));
+        if (compatible.length === 1) local = compatible[0];
+        else if (available.length) {
+          report(file, "No unambiguous compatible workspace version for " + name);
+          incompatible = true;
+        }
+      }
+      const localProject = !!local;
       const inherited = match && ecosystem === "cargo" && range === "workspace:*";
-      const custom = !!(localProject || match?.custom || (linked && !inherited) || ecosystem === "go");
+      const custom = !!(incompatible || localProject || match?.custom || (linked && !inherited) || ecosystem === "go");
       const version = match?.version || pinned || (localProject && local.version) || null;
       const resolution = match ? "locked" : localProject ? "workspace" : pinned ? "pinned" : custom ? "unresolved" : "latest";
       if (resolution === "latest") report(file, "No exact match for one or more ranges. Latest metadata is an estimate");
@@ -117,6 +170,22 @@ function declarations(manifests, locks, report) {
     }
   }
   return rows;
+}
+
+// Preserve disagreements even when two lockfiles resolve the same name and version.
+function distinguishLicenses(rows, report) {
+  const first = new Map(), conflicts = new Set();
+  for (const row of rows) {
+    const id = normalizeLicenseField(row.license)?.id.toLowerCase();
+    if (!id) continue;
+    const key = identity(row);
+    if (!first.has(key)) first.set(key, id);
+    else if (first.get(key) !== id) conflicts.add(key);
+  }
+  for (const row of rows) if (conflicts.has(identity(row))) {
+    row.conflictingLicense = normalizeLicenseField(row.license)?.id.toLowerCase() || null;
+    report(row.lockfile || row.source, "Conflicting license declarations for " + row.name + "@" + row.version);
+  }
 }
 
 function unique(rows) {
@@ -187,7 +256,7 @@ async function lookup(row, offline, fetchImpl, cache) {
   return { ...f, origin: "registry" };
 }
 
-function verdict({ license, custom, ...row }, result) {
+function verdict({ license, custom, conflictingLicense, ...row }, result) {
   const { licenseText, ...fetch } = result;
   const { id: licenseId, ...classification } = classifyLicense(fetch.licenseRaw, licenseText);
   if (fetch.status !== "ok") {
@@ -206,11 +275,14 @@ export async function auditProject(root, { deep = false, offline = false, manife
   const report = (file, reason) => issues.set(file + "\0" + reason, { file, reason });
   const canonicalRoot = realpathSync(root);
   const { manifests, locks } = readProject(canonicalRoot, manifestPaths, files, report);
-  const direct = unique(declarations(manifests, locks, report));
-  const locked = unique(locks.flatMap(lock => lock.entries.map(entry => ({
+  const declarationsFound = declarations(manifests, locks, report);
+  const installs = locks.flatMap(lock => lock.entries.map(entry => ({
     name: entry.name, version: entry.version, ecosystem: lock.ecosystem, type: entry.dev === undefined ? "unspecified" : entry.dev ? "dev" : "runtime",
     custom: entry.custom, license: entry.license, source: lock.file, resolution: "locked",
-  }))));
+  })));
+  distinguishLicenses(deep ? [...declarationsFound, ...installs] : declarationsFound, report);
+  const direct = unique(declarationsFound);
+  const locked = unique(installs);
   const requested = deep ? unique([...direct, ...locked]) : direct;
   const cache = metadataCache(root, cacheFile, report);
   const results = await fetchAllWith(row => lookup(row, offline, fetchImpl, cache), requested, { concurrency: 6 });

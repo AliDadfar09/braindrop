@@ -248,3 +248,77 @@ test("explicit local npm workspace metadata requires no public lookup", async t 
   assert.equal(audit.deps[0].workspace, "packages/service/package.json");
   assert.equal(audit.deps[0].level, "ok");
 });
+
+test("explicit workspace references prefer declared members over stale registry installs", async t => {
+  const root = fixture(t, {
+    "package.json": { workspaces: ["packages/*"], ...pkg({ lib: "workspace:^3.0.0" }) },
+    "packages/lib/package.json": { name: "lib", version: "3.0.0", license: "GPL-3.0-only" },
+    "package-lock.json": lock({ "node_modules/lib": { version: "1.0.0", license: "MIT" } }),
+  });
+  for (const deep of [false, true]) {
+    const audit = await auditProject(root, { deep, offline: true });
+    assert.equal(audit.deps[0].workspace, "packages/lib/package.json");
+    assert.deepEqual(audit.risks.map(r => r.version), ["3.0.0"]);
+    if (deep) assert.equal(audit.lockStats.deep.rows[0].version, "1.0.0");
+  }
+});
+
+test("explicit workspace references cannot use unrelated manifests outside a declared workspace", async t => {
+  const root = fixture(t, {
+    "package.json": { workspaces: { packages: ["packages/*"] } },
+    "packages/app/package.json": pkg({ lib: "workspace:*" }),
+    "external/lib/package.json": { name: "lib", version: "3.0.0", license: "MIT" },
+  });
+  const audit = await auditProject(root, { offline: true });
+  assert.equal(audit.deps[0].resolution, "unresolved");
+  assert.equal(audit.coverage.complete, false);
+});
+
+test("stale npm ranges cannot validate direct dependencies against an incompatible lock", async t => {
+  const root = fixture(t, {
+    "package.json": pkg({ lib: "^3.0.0", tiny: "^0.2.0", patch: "~1.2.0", broad: ">=2.0.0 <3.0.0" }),
+    "package-lock.json": lock({
+      "node_modules/lib": { version: "1.0.0", license: "MIT" },
+      "node_modules/tiny": { version: "0.3.0", license: "MIT" },
+      "node_modules/patch": { version: "1.2.3", license: "MIT" },
+      "node_modules/broad": { version: "2.2.3", license: "GPL-3.0-only" },
+    }),
+  });
+  const audit = await auditProject(root, { deep: true, offline: true });
+  assert.equal(audit.coverage.complete, false);
+  assert.deepEqual(audit.deps.filter(r => r.level === "unknown").map(r => r.name), ["lib", "tiny"]);
+  assert.equal(audit.deps.find(r => r.name === "patch").level, "ok");
+  assert.equal(audit.risks[0].name, "broad");
+  assert.equal(audit.lockStats.total, 4);
+});
+
+test("only declared, compatible workspace packages can supply local license metadata", async t => {
+  const root = fixture(t, {
+    "package.json": { workspaces: ["packages/*"], ...pkg({ foo: "^3.0.0", bar: "^1.0.0", baz: "^1.0.0" }) },
+    "packages/foo/package.json": { name: "foo", version: "1.0.0", license: "MIT" },
+    "subproject/bar/package.json": { name: "bar", version: "1.0.0", license: "MIT" },
+    "packages/baz/package.json": { name: "baz", version: "1.0.0", license: "MIT" },
+  });
+  const audit = await auditProject(root, { offline: true });
+  assert.equal(audit.coverage.complete, false);
+  assert.deepEqual(audit.deps.filter(r => r.level === "unknown").map(r => r.name), ["bar", "foo"]);
+  assert.equal(audit.deps.find(r => r.name === "baz").resolution, "workspace");
+});
+
+test("conflicting metadata for the same version preserves both findings and fails coverage", async t => {
+  const root = fixture(t, {
+    "a/package.json": pkg({ lib: "1.0.0" }),
+    "b/package.json": pkg({ lib: "1.0.0" }),
+    "a/package-lock.json": lock({ "node_modules/lib": { version: "1.0.0", license: "MIT" } }),
+    "b/package-lock.json": lock({ "node_modules/lib": { version: "1.0.0", license: "GPL-3.0-only" } }),
+  });
+  for (const deep of [false, true]) {
+    const audit = await auditProject(root, { deep, offline: true });
+    assert.equal(audit.coverage.complete, false);
+    assert.ok(audit.coverage.issues.some(i => /conflicting license/i.test(i.reason)));
+    assert.deepEqual(audit.deps.map(r => r.licenseId), ["MIT", "GPL-3.0-only"]);
+    assert.equal(audit.risks.length, 1);
+    assert.equal(audit.risks[0].source, "b/package.json");
+    if (deep) assert.deepEqual(audit.lockStats.deep.rows.map(r => r.source), ["a/package-lock.json","b/package-lock.json"]);
+  }
+});

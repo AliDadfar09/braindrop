@@ -38,6 +38,7 @@ test("dashboard allows only local same-origin reads from its asset list", async 
     assert.match(r.headers["Content-Security-Policy"], /default-src 'none'/);
     assert.equal(r.headers["Access-Control-Allow-Origin"], undefined);
   }
+  assert.equal((await request(handler, "/favicon.ico")).status, 204);
   for (const url of ["/package.json", "/../../README.md", "/%2e%2e/.env", "/api/report?file=private"])
     assert.equal((await request(handler, url)).status, 404);
   for (const opts of [{ host: "localhost:9999" }, { host: "elsewhere.test:4173" }, { origin: "https://elsewhere.test" }, { "sec-fetch-site": "cross-site" }])
