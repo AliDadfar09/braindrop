@@ -1,23 +1,26 @@
-// braindrop · non-npm manifest parsing. Pure string→deps functions where possible;
-// collectEcosystemDeps() is the thin fs glue used by the CLI. Zero deps.
+// Read common static manifest forms without executing a package manager.
 import { existsSync, readFileSync } from "node:fs";
-import { join } from "node:path";
-import { extractDeps as extractNpmDeps } from "./deps.js";
+import { basename, join } from "node:path";
+import { extractDeps } from "./deps.js";
 
-function dedupeByName(deps) {
-  const m = new Map();
-  for (const d of deps) {
-    if (!m.has(d.name)) m.set(d.name, { ...d });
-    else if (d.type === "runtime") m.get(d.name).type = "runtime"; // runtime wins over dev
+function dedupe(deps) {
+  const bySpec = new Map();
+  for (const dep of deps) {
+    const key = JSON.stringify([dep.name, dep.range]);
+    if (!bySpec.has(key) || dep.type === "runtime") bySpec.set(key, dep);
   }
-  return [...m.values()];
+  return [...bySpec.values()];
 }
 
-// Minimal TOML section splitter: [header] → body lines. Good enough for dependency tables.
+function stripComment(line) {
+  return line.replace(/"(?:[^"\\]|\\.)*"|'[^']*'|#.*/g, match => match[0] === "#" ? "" : match);
+}
+
 export function splitTomlSections(text) {
   const sections = new Map();
   let current = null;
-  for (const line of String(text).split(/\r?\n/)) {
+  for (const raw of String(text).split(/\r?\n/)) {
+    const line = stripComment(raw);
     const h = /^\s*\[([^\]]+)\]\s*$/.exec(line);
     if (h) { current = h[1]; if (!sections.has(current)) sections.set(current, ""); continue; }
     if (current != null) sections.set(current, sections.get(current) + line + "\n");
@@ -25,126 +28,143 @@ export function splitTomlSections(text) {
   return sections;
 }
 
-// Returns the raw contents of `key = [ … ]` with depth tracking, skipping quoted spans. null if absent.
-function tomlArrayAfter(body, key) {
-  const m = new RegExp(`^\\s*${key}\\s*=\\s*\\[`, "m").exec(body);
-  if (!m) return null;
-  let i = m.index + m[0].length, depth = 1, out = "";
-  while (i < body.length && depth > 0) {
-    const ch = body[i];
-    if (ch === '"' || ch === "'") {           // copy the whole quoted string verbatim — brackets inside are inert
-      out += ch; i++;
-      while (i < body.length && body[i] !== ch) { out += body[i++]; }
-      if (i < body.length) { out += body[i]; i++; } // closing quote
+// Read bracketed dependency arrays while leaving quoted extras like flask[async] intact.
+function tomlArrays(body) {
+  return body.matchAll(/^\s*([\w.-]+)\s*=\s*\[((?:[^\]"']|"(?:[^"\\]|\\.)*"|'[^']*')*)\]/gm);
+}
+
+function pythonDep(spec, type, issue) {
+  // Separate the condition *before* parsing. A trailing ; used to backtrack
+  // into the last character of the distribution name.
+  const clean = spec.split(";")[0].trim().replace(/\s+--hash=.*$/, "");
+  const m = /^([\w.\-]+)(?:\[[^\]]*\])?\s*([<>=~!].*|\(.*\))?$/.exec(clean);
+  if (!m) { issue("Skipped an unsupported or direct URL requirement"); return null; }
+  return { name: m[1], range: (m[2] || "").replace(/^\((.*)\)$/, "$1").trim(), type };
+}
+
+export function parseRequirements(text, issue = () => {}) {
+  const deps = [];
+  for (const raw of String(text).replace(/\\\r?\n/g, " ").split(/\r?\n/)) {
+    const line = raw.split("#")[0].trim();
+    if (!line) continue;
+    if (line.startsWith("-")) { issue("Skipped a requirements option, include or editable reference"); continue; }
+    const dep = pythonDep(line, "runtime", issue);
+    if (dep) deps.push(dep);
+  }
+  return dedupe(deps);
+}
+
+// Cargo and Poetry both use dependency tables with string and inline-table values.
+function tableDeps(body, type, cargo, issue) {
+  const deps = [];
+  for (const line of body.split("\n")) {
+    if (!line.trim()) continue;
+    const kv = /^\s*["']?([\w.-]+)["']?\s*=\s*(.+?)\s*$/.exec(line);
+    if (!kv) { issue("Unsupported dependency table entry"); continue; }
+    const [, key, value] = kv;
+    if (cargo && key.endsWith(".workspace") && value === "true") {
+      deps.push({ name: key.slice(0, -10), range: "workspace:*", type });
       continue;
     }
-    if (ch === "[") depth++;
-    else if (ch === "]") { depth--; if (depth === 0) break; }
-    out += ch; i++;
+    if (!cargo && key.toLowerCase() === "python") continue;
+    const name = /\bpackage\s*=\s*["']([\w.-]+)["']/.exec(value)?.[1] || key;
+    const local = /\b(?:git|path|url|registry|source)\s*=/.test(value);
+    const version = /(?:^|\bversion\s*=\s*)["']([^"']+)["']/.exec(value)?.[1];
+    const workspace = /\bworkspace\s*=\s*true/.test(value);
+    if (!version && !workspace && !local && !value.startsWith("{")) issue("Unrecognized dependency version");
+    const range = local ? "local-or-custom" : workspace ? "workspace:*" : version || "*";
+    deps.push({ name, range, type });
   }
-  return out;
+  return deps;
 }
 
-function pep508Name(spec) {
-  const m = /^\s*["']?([A-Za-z0-9][A-Za-z0-9._-]*)/.exec(String(spec).trim());
-  return m ? m[1] : null;
-}
-
-export function parseRequirements(text) {
+export function parsePyprojectToml(text, issue = () => {}) {
   const out = [];
-  for (const raw of String(text).split(/\r?\n/)) {
-    let line = raw.trim().replace(/#.*$/, "").trim();
-    if (!line || line.startsWith("-")) continue;                          // -r, -e, --index-url…
-    if (/^https?:\/\//i.test(line) || /\s@\s/.test(line)) continue;       // direct URL refs
-    const m = /^([A-Za-z0-9][A-Za-z0-9._-]*)\s*(\[[^\]]*\])?\s*([^;\s].*)?$/.exec(line);
-    if (!m) continue;
-    out.push({ name: m[1], range: (m[3] || "").trim(), type: "runtime" });
-  }
-  return dedupeByName(out);
-}
-
-export function parsePyprojectToml(text) {
-  const sections = splitTomlSections(text);
-  const out = [];
-  const proj = sections.get("project");
-  if (proj) {
-    // [project].dependencies — bracket-balanced scan: extras like flask[async] contain "]" that would fool a lazy regex
-    const arrBody = tomlArrayAfter(proj, "dependencies");
-    if (arrBody != null) for (const q of arrBody.matchAll(/"((?:[^"\\]|\\.)*)"|'([^']*)'/g)) {
-      const spec = q[1] ?? q[2];
-      const name = pep508Name(spec);
-      if (name) out.push({ name, range: String(spec).slice(name.length).trim(), type: "runtime" });
+  for (const [section, body] of splitTomlSections(text)) {
+    if (["project", "project.optional-dependencies", "dependency-groups"].includes(section)) {
+      const type = section === "project" ? "runtime" : section === "dependency-groups" ? "dev" : "optional";
+      let runtimeArrayFound = false;
+      for (const [, key, contents] of tomlArrays(body)) {
+        if (section === "project" && key !== "dependencies") continue;
+        if (key === "dependencies") runtimeArrayFound = true;
+        // A dependency group can include another group by name. The included
+        // group's declarations are already inspected in its own array.
+        const specs = contents.replace(/\{\s*include-group\s*=\s*["'][^"']+["']\s*\}/g, "");
+        for (const q of specs.matchAll(/"((?:[^"\\]|\\.)*)"|'([^']*)'/g)) {
+          const dep = pythonDep(q[1] ?? q[2], type, issue);
+          if (dep) out.push(dep);
+        }
+      }
+      if (section === "project" && !runtimeArrayFound && /^\s*dependencies\s*=/m.test(body)) issue("Unsupported Python dependencies array");
+      if (/^\s*dynamic\s*=.*dependencies/m.test(body)) issue("Dynamic Python dependencies require build-time evaluation");
+    }
+    if (/^tool\.poetry(?:\.group\.[^.]+)?\.(?:dev-)?dependencies$/.test(section)) {
+      out.push(...tableDeps(body, /\.group\.|\.dev-/.test(section) ? "dev" : "runtime", false, issue));
     }
   }
-  // poetry: [tool.poetry.dependencies] (runtime-ish) and group.dev.dependencies (dev)
-  for (const [secName, body] of sections) {
-    const m = /^tool\.poetry(\.group\.(?<g>[^.]+))?\.dependencies$/.exec(secName);
-    if (!m) continue;
-    const type = m.groups.g === "dev" ? "dev" : "runtime";
-    for (const line of body.split(/\r?\n/)) {
-      const l = line.replace(/#.*$/, "").trim();
-      if (!l || l.startsWith("[")) continue;
-      const kv = /^"?([A-Za-z0-9_.\-]+)"?\s*=\s*(.+)$/.exec(l);
-      if (!kv) continue;
-      const name = kv[1];
-      if (name.toLowerCase() === "python") continue; // the interpreter pin, not a package
-      let range = "*";
-      const v = /version\s*=\s*"([^"]*)"/.exec(kv[2]);
-      if (v) range = v[1];
-      else if (/^["']/.test(kv[2].trim())) range = kv[2].trim().replace(/^["']|["']$/g, "");
-      out.push({ name, range, type });
-    }
-  }
-  return dedupeByName(out);
+  return dedupe(out);
 }
 
-export function parseCargoToml(text) {
-  const sections = splitTomlSections(text);
+export function parseCargoToml(text, issue = () => {}) {
   const out = [];
-  for (const [secName, body] of sections) {
-    let type = null;
-    if (/^dependencies$/.test(secName)) type = "runtime";
-    else if (/^(dev-dependencies|build-dependencies)$/.test(secName)) type = "dev";
-    else if (/\.dependencies$/.test(secName)) type = "runtime";            // [target.'cfg(unix)'.dependencies]
-    else if (/\.dev-dependencies$/.test(secName)) type = "dev";
-    if (!type) continue;
-    for (const line of body.split(/\r?\n/)) {
-      const l = line.replace(/#.*$/, "").trim();
-      if (!l || l.startsWith("[")) continue;
-      const kv = /^"?([A-Za-z0-9_\-]+)"?\s*=\s*(.+)$/.exec(l);
-      if (!kv) continue;
-      let range = "*";
-      const v = /version\s*=\s*"([^"]*)"/.exec(kv[2]);                      // table form: { version = "1", features=[…] }
-      if (v) range = v[1];
-      else if (/^["']/.test(kv[2].trim())) range = kv[2].trim().replace(/^["']|["']$/g, "");
-      out.push({ name: kv[1], range, type });
-    }
+  for (const [section, body] of splitTomlSections(text)) {
+    const table = /(?:^|\.)(dev-|build-)?dependencies(?:\.([\w-]+))?$/.exec(section);
+    if (!table) continue;
+    const source = table[2] ? table[2] + " = { " + body.replace(/\n/g, " ") + " }" : body;
+    out.push(...tableDeps(source, table[1] ? "dev" : "runtime", true, issue));
   }
-  return dedupeByName(out);
+  return dedupe(out);
 }
 
-// fs glue — what the CLI calls. Returns [{ ecosystem, deps }] for every manifest family present.
+export function parseGoMod(text, issue = () => {}) {
+  let block = false;
+  const out = [];
+  for (const raw of text.split(/\r?\n/)) {
+    const line = raw.split("//")[0].trim();
+    if (!line) continue;
+    if (/^require\s*\($/.test(line)) { block = true; continue; }
+    if (line === ")") { block = false; continue; }
+    if (/^(replace|exclude)\b/.test(line)) issue("Go replacements and exclusions require module resolution");
+    if (!block && !/^require\s+/.test(line)) continue;
+    const [name, range] = line.replace(/^require\s+/, "").split(/\s+/);
+    if (name && range) out.push({ name, range, type: /\/\/\s*indirect/.test(raw) ? "indirect" : "runtime" });
+    else issue("Unsupported Go require entry");
+  }
+  return dedupe(out);
+}
+
+export function parseManifest(file, text, issue = () => {}) {
+  const base = basename(file);
+  if (base === "package.json") {
+    const pkg = JSON.parse(text);
+    if (!pkg || typeof pkg !== "object" || Array.isArray(pkg)) throw new Error("Invalid manifest");
+    for (const key of ["dependencies", "devDependencies", "peerDependencies", "optionalDependencies"]) {
+      if (key in pkg && (!pkg[key] || typeof pkg[key] !== "object" || Array.isArray(pkg[key]))) issue("Invalid dependency table");
+    }
+    return { ecosystem: "npm", deps: extractDeps(pkg), name: pkg.name, version: pkg.version, license: pkg.license };
+  }
+  if (base === "go.mod") return { ecosystem: "go", deps: parseGoMod(text, issue) };
+  if (base === "Cargo.toml") return { ecosystem: "cargo", deps: parseCargoToml(text, issue) };
+  if (base === "pyproject.toml") return { ecosystem: "pypi", deps: parsePyprojectToml(text, issue) };
+  if (/^requirements.*\.txt$/i.test(base)) {
+    const deps = parseRequirements(text, issue);
+    if (/dev|test/i.test(base)) for (const d of deps) d.type = "dev";
+    return { ecosystem: "pypi", deps };
+  }
+  return null;
+}
+
+// Compatibility helper for callers interested only in root-level declarations.
 export function collectEcosystemDeps(root) {
-  const out = [];
-  let pkg = null;
-  try { if (existsSync(join(root, "package.json"))) pkg = JSON.parse(readFileSync(join(root, "package.json"), "utf8")); } catch {}
-  if (pkg) out.push({ ecosystem: "npm", deps: extractNpmDeps(pkg) });
-
-  const pypiDeps = [];
-  try { const pp = join(root, "pyproject.toml"); if (existsSync(pp)) pypiDeps.push(...parsePyprojectToml(readFileSync(pp, "utf8"))); } catch {}
-  try {
-    for (const [rf, type] of [["requirements.txt", null], ["requirements-dev.txt", "dev"]]) {
-      const p = join(root, rf);
-      if (!existsSync(p)) continue;
-      for (const d of parseRequirements(readFileSync(p, "utf8"))) pypiDeps.push(type ? { ...d, type } : d);
-    }
-  } catch {}
-  const py = dedupeByName(pypiDeps);
-  if (py.length) out.push({ ecosystem: "pypi", deps: py });
-
-  try {
-    const ct = join(root, "Cargo.toml");
-    if (existsSync(ct)) { const d = parseCargoToml(readFileSync(ct, "utf8")); if (d.length) out.push({ ecosystem: "cargo", deps: d }); }
-  } catch {}
-  return out;
+  const groups = new Map();
+  for (const name of ["package.json", "pyproject.toml", "requirements.txt", "requirements-dev.txt", "Cargo.toml", "go.mod"]) {
+    const path = join(root, name);
+    if (!existsSync(path)) continue;
+    try {
+      const { ecosystem, deps } = parseManifest(name, readFileSync(path, "utf8"));
+      if (!groups.has(ecosystem)) groups.set(ecosystem, []);
+      groups.get(ecosystem).push(...deps);
+    } catch { /* auditProject provides structured parse diagnostics */ }
+  }
+  return [...groups].map(([ecosystem, items]) => ({ ecosystem, deps: dedupe(items) }));
 }

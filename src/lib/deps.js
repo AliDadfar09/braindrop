@@ -1,21 +1,21 @@
-// braindrop · dependency extraction from manifests. Pure, no fs.
+// Keep the direct declaration even if this is also a peer or development dependency.
+import { readFileSync } from "node:fs";
+
 export function extractDeps(pkg) {
-  if (!pkg || typeof pkg !== "object") return [];
   const out = new Map();
-  const add = (name, range, type) => {
-    if (!out.has(name)) out.set(name, { name, range: String(range ?? ""), types: [type] });
-    else if (!out.get(name).types.includes(type)) out.get(name).types.push(type);
-  };
-  for (const [name, range] of Object.entries(pkg.dependencies || {})) add(name, range, "runtime");
-  for (const [name, range] of Object.entries(pkg.devDependencies || {})) add(name, range, "dev");
-  return [...out.values()]
-    .map((d) => ({ ...d, type: d.types.includes("runtime") ? "runtime" : "dev", types: undefined }))
-    .sort((a, b) => a.name.localeCompare(b.name));
+  for (const [field, type] of [
+    ["dependencies", "runtime"], ["optionalDependencies", "optional"],
+    ["peerDependencies", "peer"], ["devDependencies", "dev"],
+  ]) {
+    const group = pkg?.[field];
+    if (!group || typeof group !== "object" || Array.isArray(group)) continue;
+    for (const [name, range] of Object.entries(group)) {
+      if (!out.has(name)) out.set(name, { name, range: String(range ?? ""), type });
+    }
+  }
+  return [...out.values()].sort((a, b) => a.name.localeCompare(b.name));
 }
 
 export function readManifest(path) {
-  // tiny helper used by the CLI; kept here so tests can import without fs mocking
-  const { existsSync } = require("node:fs");
-  if (!existsSync(path)) return null;
-  try { return JSON.parse(require("node:fs").readFileSync(path, "utf8")); } catch { return null; }
+  try { return JSON.parse(readFileSync(path, "utf8")); } catch { return null; }
 }

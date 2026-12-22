@@ -5,3 +5,8 @@ dist/
 .DS_Store
 # .npmrc may hold a one-shot publish token
 .npmrc
+
+# Local snapshots, review queue and cached registry metadata
+.braindrop/
+.env.*
+!.env.example

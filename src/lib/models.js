@@ -1,10 +1,9 @@
 // braindrop · model/dataset provenance scan — regex over source files + a known-license table. Zero deps.
-import { readdirSync, readFileSync, statSync } from "node:fs";
-import { join, extname } from "node:path";
+import { inventory } from "./inventory.js";
+import { flagAIera } from "./licenses.js";
+import { basename, extname } from "node:path";
 
 const SCAN_EXT = new Set([".js", ".mjs", ".cjs", ".ts", ".tsx", ".jsx", ".py", ".md", ".json", ".toml", ".yaml", ".yml"]);
-const SKIP_DIRS = new Set(["node_modules", ".git", "dist", "build", "coverage", "__pycache__", "target", ".next", "test-results", "vendor-openhop-windows"]);
-
 export const MODEL_FAMILIES = [
   { id: "claude", re: /\bclaude-(?:opus|sonnet|haiku)[a-z0-9.\-]*/i, family: "Claude (Anthropic)", license: "Anthropic Commercial Terms of Use", note: "commercial usage terms apply to outputs — check current ToU" },
   { id: "gpt", re: /\bgpt-[2345][a-z0-9.\-]*/i, family: "GPT (OpenAI)", license: "OpenAI Terms of Use / API Terms", note: "output ownership + usage terms per tier" },
@@ -34,28 +33,41 @@ export function scanTextForModels(text) {
   return { families, datasets: [...datasets] };
 }
 
-export function scanModelRefs(root, { maxFiles = 600, maxBytes = 400_000 } = {}) {
-  let seen = 0;
-  const merged = new Map(); // family id → aggregated hit
-  const datasetSet = new Set();
-  (function walk(dir, depth) {
-    if (depth > 3 || seen >= maxFiles) return;
-    let entries; try { entries = readdirSync(dir, { withFileTypes: true }); } catch { return; }
-    for (const e of entries) {
-      if (seen >= maxFiles) return;
-      const p = join(dir, e.name);
-      if (e.isDirectory()) { if (!SKIP_DIRS.has(e.name)) walk(p, depth + 1); continue; }
-      if (!SCAN_EXT.has(extname(e.name).toLowerCase())) continue;
-      let text; try { if (statSync(p).size > maxBytes) continue; text = readFileSync(p, "utf8"); } catch { continue; }
-      if (text.includes("\0")) continue; // binary-ish guard
-      seen++;
-      const hits = scanTextForModels(text);
-      for (const fam of hits.families) {
-        if (!merged.has(fam.id)) merged.set(fam.id, { ...fam, ids: new Set() });
-        for (const id of fam.ids) merged.get(fam.id).ids.add(id);
-      }
-      for (const d of hits.datasets) datasetSet.add(d);
-    }
-  })(root, 0);
-  return { families: [...merged.values()].map((f) => ({ ...f, ids: [...f.ids] })), datasets: [...datasetSet], filesScanned: seen };
+const cached = new WeakMap();
+function modelMatches(file) {
+  if (cached.has(file)) return cached.get(file);
+  const hits = [];
+  file.text.split(/\r?\n/).forEach((line,idx)=>{
+    // Literal model assignments and loader calls are stronger signals than prose.
+    if (!/claude|gpt-|gemini-|llama|mistral|deepseek|qwen|datasets\/|load_dataset/i.test(line)) return;
+    const {families,datasets}=scanTextForModels(line);
+    const code = ["runtime","config"].includes(file.scope) && !/^\s*(?:\/\/|#|\*)/.test(line);
+    const use = code && /(?:\b(?:[\w-]*model[\w-]*|checkpoint|repo_id|load_dataset|from_pretrained)\b["']?\s*[:=(]|\b(?:ollama run|--model)\s|["'](?:claude-|gpt-|meta-llama\/|llama-|qwen\d|gemini-|deepseek-|mistral-(?!style)))/i.test(line);
+    const location = {path:file.path,line:idx+1,scope:file.scope,confidence:use?"high":"mention"};
+    for (const family of families) for (const id of family.ids) hits.push({...location,kind:"model",family:family.family,id});
+    for (const id of datasets) hits.push({...location,kind:"dataset",id});
+  });
+  cached.set(file,hits);
+  return hits;
+}
+
+export function scanModelRefs(root, options={}) {
+  const files = options.files || inventory(root,options).files;
+  const sources = files.filter(f=>SCAN_EXT.has(extname(f.path).toLowerCase()) && !/(?:^|\/)(?:package-lock\.json|npm-shrinkwrap\.json|pnpm-lock\.yaml)$/.test(f.path));
+  const references = sources.flatMap(modelMatches);
+  const active = references.filter(r=>r.confidence==="high");
+  const families = MODEL_FAMILIES.flatMap(({re,...f})=>{
+    const ids = [...new Set(active.filter(r=>r.family===f.family).map(r=>r.id))];
+    return ids.length ? [{...f,ids}] : [];
+  });
+  const datasets = [...new Set(active.filter(r=>r.kind==="dataset").map(r=>r.id))];
+  const licenseEvidence = [];
+  for (const f of files) {
+    if (!/^(?:LICEN[CS]E|COPYING|MODEL[_-]?CARD|DATASET[_-]?CARD)(?:[.-]|$)/i.test(basename(f.path)) &&
+        !(/README\.md$/i.test(f.path) && /^---\s*\n[\s\S]{0,2000}^license:/m.test(f.text))) continue;
+    const license = /^license:\s*([a-z0-9+._-]{1,90})\s*$/im.exec(f.text)?.[1] || null;
+    const flags=flagAIera(f.text).map(flag=>({...flag,line:f.text.split(/\r?\n/).findIndex(line=>flagAIera(line).some(x=>x.code===flag.code))+1 || null}));
+    licenseEvidence.push({path:f.path,scope:f.scope,license,flags});
+  }
+  return {families,datasets,filesScanned:sources.length,references,licenseEvidence};
 }
