@@ -115,7 +115,8 @@ function summary(report) {
       architecture.edges.length +
       " resolved imports · " +
       architecture.cycles.length +
-      " cycles",
+      " cycles · " + architecture.unresolved.length + " unresolved" +
+      (architecture.excludedImports.length ? " · " + architecture.excludedImports.length + " excluded" : ""),
     report.health.score === null ? "Health        No supported runtime modules to score." :
       "Health        " + report.health.score + "/100" + (report.health.partial ? " · partial coverage" : "") +
       report.health.rules.filter(r => r.points).map(r => " · " + r.label + " −" + r.points).join(""),

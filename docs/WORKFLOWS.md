@@ -186,7 +186,7 @@ The scanner skips symlinks, selected build directories, generated reports and Gi
 
 ## 6. Explore a repository and explain a module
 
-Run `node src/index.js serve --deep`. The dashboard uses a local scan. Arrows in **Graph** point from the importing file to the dependency. A literal `require("../package.json")` can point to a JSON leaf. Only referenced JSON files and JSON entry points appear as modules.
+Run `node src/index.js serve --deep`. The dashboard uses a local scan. Arrows in **Graph** point from the importing file to the dependency. Literal imports such as `require("../package.json")` and `import "./theme.css"` link to data and stylesheet files. Only referenced assets and declared entry points appear. Braindrop does not follow imports inside CSS. Relative imports into `node_modules` within the repository appear as **Excluded** in **Architecture** and carry no score deduction.
 
 ```mermaid
 flowchart TD

@@ -68,6 +68,21 @@ async function exercise(browser, url, name, width, height) {
     if (message.type() === "error") errors.push(message.text() + " " + message.location().url);
   });
   const shot = label => page.screenshot({ path: resolve(ARTIFACT_DIR, label + ".png"), fullPage: true });
+  async function checkPending(path, action) {
+    let release;
+    const pending = new Promise(resolve => { release = resolve; });
+    await page.route(url + path, async route => {
+      await pending;
+      await route.continue();
+    }, { times: 1 });
+    try {
+      await Promise.all([page.waitForRequest(url + path), action()]);
+      assert.ok(await page.locator("#download").isHidden(), "Export still points to the previous repository");
+      for (const id of ["reload", "repository", "choose"]) assert.ok(await page.locator("#" + id).isDisabled(), id);
+    } finally {
+      release();
+    }
+  }
   async function checkLayout() {
     // Tables and the mobile tab strip scroll internally. The whole page should fit.
     const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
@@ -162,7 +177,7 @@ async function exercise(browser, url, name, width, height) {
     await checkLayout();
 
     if (process.platform === "linux") {
-      await page.getByRole("button", { name: "Add folder" }).click();
+      await checkPending("/api/folder", () => page.getByRole("button", { name: "Add folder" }).click());
     } else {
       await repository.selectOption("1");
     }
@@ -188,9 +203,10 @@ async function exercise(browser, url, name, width, height) {
     assert.equal(await page.locator("#nav [aria-current=true]").textContent(), "Overview");
     await checkLayout();
 
-    await repository.selectOption("1");
+    await checkPending("/api/report?repo=1", () => repository.selectOption("1"));
     await page.getByRole("heading", { name: "switch-project", exact: true }).waitFor();
     assert.equal(await repository.locator("option").count(), 2);
+    assert.equal(await page.locator("#download").getAttribute("href"), "/api/export?repo=1");
     const requests = [];
     page.on("request", req => { if (/^https?:/.test(req.url())) requests.push(req.url()); });
     await page.context().setOffline(true);

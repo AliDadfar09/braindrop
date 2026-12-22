@@ -6,6 +6,31 @@ const file = (path, text, scope = "runtime") => ({ path, text, scope });
 const graphOf = (...files) => buildArchitecture(".", files);
 const node = (graph, path) => graph.nodes.find(n => n.path === path);
 
+test("explicit CSS imports resolve to stylesheet leaves with reverse impact", () => {
+  const g = graphOf(
+    file("app.tsx", 'import "./theme.css";\nimport "./missing.css";\nimport "./unused";'),
+    file("theme.css", '@import "./other.css"; /* require("pg") */'),
+    file("other.css", "body { color: red }"), file("unused.css", ""),
+    file("missing.css.js", ""),
+  );
+  assert.deepEqual(node(g, "theme.css"), { path: "theme.css", scope: "asset", language: "CSS", exports: [] });
+  assert.equal(node(g, "other.css"), undefined);
+  assert.equal(node(g, "unused.css"), undefined);
+  assert.deepEqual(g.edges, [{ from: "app.tsx", to: "theme.css", line: 1, kind: "import" }]);
+  assert.deepEqual(analyzeImpact(g, "theme.css").dependents, ["app.tsx"]);
+  assert.deepEqual(g.unresolved.map(r => r.specifier), ["./missing.css", "./unused"]);
+  assert.deepEqual(g.databases, []);
+});
+
+test("relative imports into skipped node_modules are separate from missing local files", () => {
+  const g = graphOf(file("tools/test.mjs", 'import "../ui/node_modules/playwright/index.mjs";\nimport "./node_modules-backup/demo.js";'));
+  assert.deepEqual(g.excludedImports, [{ path: "tools/test.mjs", line: 1,
+    specifier: "../ui/node_modules/playwright/index.mjs", reason: "Excluded dependency directory" }]);
+  assert.deepEqual(g.edges, []);
+  assert.deepEqual(g.unresolved.map(r => r.specifier), ["./node_modules-backup/demo.js"]);
+  assert.match(renderArchitecture(g), /Excluded imports[\s\S]*playwright\/index.mjs[\s\S]*tools\/test.mjs:1/);
+});
+
 test("JSON imports become data leaves with reverse impact and no retained values", () => {
   const g = graphOf(
     file("package.json", '{"name":"example","version":"1.0.0","privateValue":"omit-me"}', "config"),

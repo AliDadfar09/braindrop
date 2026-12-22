@@ -325,6 +325,7 @@ function architectureView() {
     ...graph.frameworks.map(f => ["Framework", "Import", f.name, reference(f)]),
     ...graph.databases.map(d => ["Database", "Import", d.name, reference(d)]),
     ...graph.unresolved.map(u => ["Unresolved", "Local import", u.specifier, reference(u)]),
+    ...(graph.excludedImports ?? []).map(u => ["Excluded", u.reason, u.specifier, reference(u)]),
     ...graph.cycles.map(c => ["Cycle", "Import group", c.length + " modules", c.join(", ")]),
   ];
   return group("stack", group("explorer", sidebar, panel),
@@ -472,10 +473,21 @@ function showError(message) {
   $("error").textContent = message;
 }
 
+async function projectAction(run) {
+  if ($("reload").disabled) return;
+  const controls = [$("reload"), $("repository"), $("choose")];
+  for (const control of controls) control.disabled = true;
+  // The picker may already show a new repository while the export still points to the previous one.
+  $("download").hidden = true;
+  try {
+    await run();
+  } finally {
+    for (const control of controls) control.disabled = false;
+    $("download").hidden = Boolean(snapshotElement) || !data;
+  }
+}
+
 async function refresh(repo = data?.repo ?? 0) {
-  $("reload").disabled = true;
-  $("repository").disabled = true;
-  $("choose").disabled = true;
   $("status").textContent = "Scanning repository…";
   $("error").hidden = true;
   try {
@@ -517,17 +529,10 @@ async function refresh(repo = data?.repo ?? 0) {
     if (data) $("repository").value = String(data.repo);
     showError("Unable to load the repository. Check the terminal and try another scan.");
     $("status").textContent = "Scan failed";
-  } finally {
-    $("reload").disabled = false;
-    $("repository").disabled = false;
-    $("choose").disabled = false;
   }
 }
-$("reload").hidden = Boolean(snapshotElement);
-$("reload").addEventListener("click", () => refresh());
-$("repository").addEventListener("change", () => refresh(Number($("repository").value)));
-$("choose").addEventListener("click", async () => {
-  $("choose").disabled = true;
+
+async function chooseFolder() {
   $("choose").textContent = "Choosing…";
   try {
     const response = await fetch("/api/folder", { method: "POST", headers: { "X-Braindrop": "choose-folder" } });
@@ -537,8 +542,12 @@ $("choose").addEventListener("click", async () => {
   } catch {
     showError("Could not open the folder chooser. Pass directories to braindrop serve.");
   } finally {
-    $("choose").disabled = false;
     $("choose").textContent = "Add folder";
   }
-});
-refresh();
+}
+
+$("reload").hidden = Boolean(snapshotElement);
+$("reload").addEventListener("click", () => projectAction(refresh));
+$("repository").addEventListener("change", () => projectAction(() => refresh(Number($("repository").value))));
+$("choose").addEventListener("click", () => projectAction(chooseFolder));
+projectAction(refresh);

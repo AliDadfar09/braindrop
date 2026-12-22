@@ -62,7 +62,8 @@ export function describeArchitecture(graph, coverage, description) {
     overview,
     modules: [...modules.values()].map(({ node, imports, callers, routes }) => {
       const role = entries.has(node.path) ? "an entry point" : node.language === "JSON" ? "a data file" :
-        node.scope === "test" ? "a test module" : routes.length ? "a route handler module" : "a " + node.language + " module";
+        node.language === "CSS" ? "a stylesheet" : node.scope === "test" ? "a test module" :
+        routes.length ? "a route handler module" : "a " + node.language + " module";
       const lines = [label(node.path) + " is " + role + "."];
       if (node.exports.length) lines.push("It exports " + list(node.exports) + ".");
       if (imports.length) lines.push("It imports " + list(imports.map(e => e.to)) + ".");

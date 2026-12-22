@@ -11,8 +11,9 @@ const JS_EXT = [".js", ".ts", ".tsx", ".jsx", ".mjs", ".mts", ".cjs", ".cts"];
 const REQUIRE_EXT = [...JS_EXT, ".json"];
 const LANGUAGE = new Map([
   ...JS_EXT.map(ext => [ext, ext.includes("t") ? "TypeScript" : "JavaScript"]),
-  [".py", "Python"], [".rs", "Rust"], [".go", "Go"], [".json", "JSON"],
+  [".py", "Python"], [".rs", "Rust"], [".go", "Go"], [".json", "JSON"], [".css", "CSS"],
 ]);
+const LEAVES = new Set(["JSON", "CSS"]);
 const FRAMEWORKS = new Map(Object.entries({
   express: "Express", fastify: "Fastify", koa: "Koa", next: "Next.js", react: "React",
   vue: "Vue", "@nestjs/core": "NestJS", fastapi: "FastAPI", django: "Django",
@@ -29,7 +30,7 @@ const DATABASES = new Map(Object.entries({
 function findJs(mod, nodes, kind) {
   if (nodes.has(mod)) return mod;
   const ext = path.extname(mod);
-  if (ext === ".json") return;
+  if (LEAVES.has(LANGUAGE.get(ext))) return;
   if ([".js", ".mjs", ".cjs", ".jsx"].includes(ext)) {
     const ts = mod.slice(0, -ext.length) + ext.replace("j", "t");
     return [ts, ts + "x"].find(p => nodes.has(p));
@@ -229,7 +230,7 @@ function cycleGroups(edges) {
 export function buildArchitecture(root, files) {
   const graph = {
     nodes: [], edges: [], entrypoints: [], routes: [], databases: [], frameworks: [],
-    services: [], cycles: [], unresolved: [],
+    services: [], cycles: [], unresolved: [], excludedImports: [],
   };
   const projects = new Map(), goModules = new Map(), goSources = new Map(), nodes = new Map();
   // Deliberately use only caller-supplied relative paths. No reads outside the scan.
@@ -238,7 +239,7 @@ export function buildArchitecture(root, files) {
   for (const { path: file, scope = "runtime" } of included) {
     const language = LANGUAGE.get(path.extname(file));
     if (!language || /\.d\.[cm]?ts$/.test(file)) continue;
-    nodes.set(file, { path: file, scope, language, exports: [] });
+    nodes.set(file, { path: file, scope: language === "CSS" ? "asset" : scope, language, exports: [] });
     if (language === "Go" && scope !== "test" && !file.endsWith("_test.go")) {
       const dir = path.dirname(file);
       if (!goSources.has(dir)) goSources.set(dir, []);
@@ -251,12 +252,11 @@ export function buildArchitecture(root, files) {
     if ((!nodes.has(file.path) || file.path.endsWith(".json")) && file.scope !== "test" && !file.path.endsWith(".lock"))
       registerProject(file, graph, nodes, projects, goModules, configs);
   }
-  // JSON is data. Keep it available for resolution, never analyze it as code, and
-  // only publish nodes named by an import or an explicit package entry point.
-  const referencedJSON = new Set(graph.entrypoints.map(e => e.path));
+  // Data and stylesheets are leaves. Only expose them if referenced by code or a package entry point.
+  const referencedLeaves = new Set(graph.entrypoints.map(e => e.path));
   for (const file of included) {
     const from = file.path, node = nodes.get(from);
-    if (!node || node.language === "JSON") continue;
+    if (!node || LEAVES.has(node.language)) continue;
     const directory = path.dirname(from), test = node.scope === "test";
     const parsed = parsedFiles.get(file) ?? analyzeSource(file.text, node.language);
     parsedFiles.set(file, parsed);
@@ -287,7 +287,12 @@ export function buildArchitecture(root, files) {
         const mod = path.join(base, id);
         resolved = [[mod + ".rs", path.join(mod, "mod.rs")].find(p => nodes.has(p))];
       } else if (local) {
-        resolved = [findJs(path.join(directory, id), nodes, kind)];
+        const target = path.join(directory, id);
+        if (!target.startsWith("../") && target.split("/").includes("node_modules")) {
+          graph.excludedImports.push({ path: from, line, specifier: id, reason: "Excluded dependency directory" });
+          continue;
+        }
+        resolved = [findJs(target, nodes, kind)];
       } else if (projects.has(packageName)) {
         local = true;
         const pkg = projects.get(packageName);
@@ -297,7 +302,7 @@ export function buildArchitecture(root, files) {
       for (const to of resolved) {
         if (links.has(to)) continue;
         links.add(to);
-        if (to.endsWith(".json")) referencedJSON.add(to);
+        if (LEAVES.has(nodes.get(to)?.language)) referencedLeaves.add(to);
         graph.edges.push({ from, to, line, kind });
       }
       if (!resolved.length && local) graph.unresolved.push({ path: from, line, specifier: id });
@@ -313,7 +318,7 @@ export function buildArchitecture(root, files) {
       }
     }
   }
-  graph.nodes = [...nodes.values()].filter(n => n.language !== "JSON" || referencedJSON.has(n.path));
+  graph.nodes = [...nodes.values()].filter(n => !LEAVES.has(n.language) || referencedLeaves.has(n.path));
   graph.cycles = cycleGroups(graph.edges);
   return graph;
 }
@@ -391,6 +396,7 @@ export function renderArchitecture(graph) {
   list("Route declarations", graph.routes, e => code(e.method + " " + e.route) + " in " + at(e));
   list("Framework imports", graph.frameworks, e => code(e.name) + " in " + at(e));
   list("Database and ORM imports", graph.databases, e => code(e.name) + " in " + at(e));
+  list("Excluded imports", graph.excludedImports ?? [], e => code(e.specifier) + " in " + at(e) + " · " + e.reason);
   list("Circular import groups", graph.cycles, group => group.slice(0, 6).map(code).join(", ") +
     (group.length > 6 ? " and " + (group.length - 6) + " more" : ""), 4);
   return parts.join("\n\n");
