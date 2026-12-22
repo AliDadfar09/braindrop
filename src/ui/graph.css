@@ -42,9 +42,9 @@
 }
 .repo-viewport:focus-visible { outline-offset: -3px }
 .repo-viewport:active { cursor: grabbing }
-.repo-edge { fill: none; stroke: var(--connector); stroke-width: 1.35; opacity: .65; pointer-events: none }
-.repo-edge.active { stroke: var(--accent); stroke-width: 2; opacity: 1 }
-.repo-tip { fill: var(--connector) }
+.repo-edge { fill: none; stroke: #708c83; stroke-width: 1.2; pointer-events: none }
+.repo-edge.active { stroke: var(--accent); stroke-width: 2.3 }
+.repo-tip { fill: #708c83 }
 .repo-tip.active { fill: var(--accent) }
 .repo-node { cursor: pointer; color: var(--sub) }
 .repo-node rect { fill: var(--paper); stroke: #bacdc6; stroke-width: 1.35 }

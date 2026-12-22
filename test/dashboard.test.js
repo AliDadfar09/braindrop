@@ -84,14 +84,21 @@ test("dashboard starts, traces a module, filters and switches views in a minimal
     focus() {}
     scrollIntoView() {}
   }
+  const prompts = [];
   const handler = dashboardHandler(sample, {
+    explain: (_report, file) => {
+      prompts.push(file);
+      return { ok: true, model: "fixture", text: "<b>" + (file ?? "overview") + "</b>" };
+    },
     sourceBase: () => "https://github.com/owner/demo/blob/" + "a".repeat(40) + "/",
   });
   const html = (await request(handler, "/")).text;
   const ids = Object.fromEntries([...html.matchAll(/id="([a-z]+)"/g)].map(m => [m[1], new Element("div")]));
   const document = { getElementById: id => ids[id], createElement: tag => new Element(tag) };
-  async function fetch(url) {
-    const r = await request(handler, url);
+  async function fetch(url, options = {}) {
+    const r = await request(handler, url, {
+      method: options.method, origin: "http://127.0.0.1:4173", "x-braindrop": options.headers?.["X-Braindrop"],
+    });
     return { ok: r.status === 200, json: () => JSON.parse(r.text) };
   }
   const source = (await request(handler, "/dashboard.js")).text;
@@ -100,6 +107,11 @@ test("dashboard starts, traces a module, filters and switches views in a minimal
   assert.equal(ids.report.hidden, false);
   assert.equal(ids.description.textContent, "<strong>demo</strong>");
   assert.equal(ids.view.querySelector("h2").textContent, "Repository health");
+  assert.deepEqual(prompts, []);
+  const explain = () => ids.view.all().find(e => e.className === "explain").click();
+  const answer = () => ids.view.all().find(e => e.className === "answer").textContent;
+  await explain();
+  assert.match(answer(), /<b>overview<\/b>/);
   ids.nav.children.find(tab => tab.textContent === "Architecture").click();
   assert.ok(ids.view.all().some(e => e.tag === "a" && e.href.endsWith("/entry.js#L1") && e.rel === "noopener noreferrer"));
   const input = ids.view.querySelector("input");
@@ -107,12 +119,18 @@ test("dashboard starts, traces a module, filters and switches views in a minimal
   input.input();
   ids.view.all().find(n => n.textContent === "db.js" && n.click).click();
   assert.ok(ids.view.all().some(n => n.textContent === "Related tests · 1"));
+  await explain();
+  assert.match(answer(), /<b>db\.js<\/b>/);
+  assert.deepEqual(prompts, [undefined, "db.js"]);
   for (const tab of ids.nav.children) {
     if (["Overview", "Graph"].includes(tab.textContent)) continue;
     tab.click();
     assert.ok(ids.view.querySelector("input"));
   }
+  ids.nav.children.find(tab => tab.textContent === "Overview").click();
+  assert.match(answer(), /<b>overview<\/b>/);
   await ids.reload.click();
+  assert.doesNotMatch(answer(), /<b>/);
   assert.equal(ids.error.hidden, true);
 });
 

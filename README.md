@@ -96,7 +96,7 @@ See [the workflow guide](docs/WORKFLOWS.md) for the audit decision tree, the cha
 
 ## Audit dependencies in CI
 
-The 2.1 preview recognizes MPL-2.0 as file-level copyleft with a `watch` verdict. The terminal, dashboard and generated report group matching optional npm platform builds under their parent. Expand the package in **Licenses** to inspect the names. The JSON audit keeps every version, and the policy checks use the full set.
+The 2.1 preview recognizes MPL-2.0 as file-level copyleft with a `watch` verdict. The terminal, dashboard and generated report group matching optional npm platform builds under their parent. Expand the package in **Licenses** to inspect the names. The JSON audit keeps every version, and the policy checks use the full set. Overview uses `auditCoverage.summary` so a direct dependency with a matching lockfile version counts once.
 
 ```sh
 braindrop --deep --strict --fail-unknown --json > braindrop-report.json

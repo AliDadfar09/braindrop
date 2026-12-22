@@ -48,6 +48,7 @@ test("locked installs stay distinct, merge direct/deep work and account for ever
   assert.equal(lockStats.deep.risk, 1);
   assert.equal(lockStats.deep.unknown, 1);
   assert.equal(coverage.unknown, 1);
+  assert.deepEqual(coverage.summary, { total: 4, ok: 2, risk: 1, watch: 0, unknown: 1 });
   assert.equal(coverage.complete, false);
   assert.equal(risks.length, 1);
   assert.equal(risks[0].version, "2.0.0");

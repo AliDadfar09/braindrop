@@ -293,7 +293,8 @@ export async function auditProject(root, { deep = false, offline = false, manife
   const classify = row => verdict(row, byKey.get(identity(row)));
   const deps = direct.map(classify);
   const all = requested.map(classify);
-  const unknown = all.filter(r => r.level === "unknown").length;
+  const summary = { total: all.length, ...summarize(all) };
+  const { unknown } = summary;
   const devCount = locked.filter(r => r.type === "dev").length;
   const prodCount = locked.filter(r => r.type === "runtime").length;
   const lockStats = !locks.length ? null : {
@@ -304,7 +305,7 @@ export async function auditProject(root, { deep = false, offline = false, manife
     const rows = locked.map(classify);
     lockStats.deep = { ...summarize(rows), rows, flagged: rows.filter(r => r.level !== "ok") };
   }
-  const coverage = { manifests: manifestPaths, issues: [...issues.values()], direct: { total: deps.length, ...summarize(deps) },
+  const coverage = { manifests: manifestPaths, issues: [...issues.values()], summary, direct: { total: deps.length, ...summarize(deps) },
     unknown, complete: !issues.size && !unknown };
   return { deps, lockStats, coverage, risks: all.filter(r => r.level === "risk") };
 }

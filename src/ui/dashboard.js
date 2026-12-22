@@ -135,7 +135,8 @@ function explanation(file) {
 
 function overviewView() {
   const { architecture: graph, lockSummary, envInfo, changes, deps } = data;
-  const counts = level => deps.filter(d => d.level === level).length + (lockSummary?.[level] ?? 0);
+  // A direct package with the same locked version contributes one verdict.
+  const counts = level => data.auditCoverage?.summary?.[level] ?? deps.filter(d => d.level === level).length;
   const licenseScope = lockSummary ? deps.length + " declared · " + lockSummary.total + " locked" : "Direct dependencies only";
   const review = counts("watch"), risk = counts("risk"), unknown = counts("unknown");
   const cards = group("health-cards");
@@ -234,8 +235,9 @@ function architectureView() {
       group("focus", el("span", "meta", node.scope), el("strong", "", label(selected))),
       neighbors("Imports", after, "right"));
     const details = group("details", el("h3", "", "Change impact"),
-      el("p", "", affected.length + " modules depend on this file directly or indirectly, including " +
-        tests.length + " related tests. Select a file to trace its imports."));
+      el("p", "", affected.length + (affected.length === 1 ? " module depends" : " modules depend") +
+        " on this file directly or indirectly, including " + tests.length +
+        (tests.length === 1 ? " related test." : " related tests.") + " Select a file to trace its imports."));
     function files(title, paths, open = false, interactive = true) {
       const box = el("details");
       box.open = open && Boolean(paths.length);
@@ -357,7 +359,7 @@ function riskView() {
       render: () => group("evidence", el("small", "", [d.origin, d.resolution].filter(Boolean).join(" · ")),
         d.source ? sourceLink(d.source) : el("span", "", "—")),
     }, d.label]),
-    "No dependencies in the scanned manifests.", "Counts include each package. Expand grouped platform builds to see all names. A version can appear in both the manifest and lockfile.");
+    "No dependencies in the scanned manifests.", "Overview counts each audited version once. A version can appear in both lists below. Expand grouped platform builds to see all names.");
 }
 function modelsView() {
   return table("AI references", ["Evidence", "Kind", "Reference", "Scope", "Source"],

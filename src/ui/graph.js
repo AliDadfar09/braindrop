@@ -23,11 +23,12 @@
   function index(graph) {
     const files = new Map(), names = new Map();
     for (const { path, scope } of graph.nodes) {
+      if (typeof path !== "string" || !path) continue;
       const name = path.split("/").pop();
       names.set(name, (names.get(name) || 0) + 1);
       files.set(path, { path, scope, name, inputs: new Set(), outputs: new Set() });
     }
-    for (const f of files.values()) if (names.get(f.name) > 1) f.name = f.path;
+    for (const f of files.values()) if (names.get(f.name) > 1) f.name = f.path.split("/").slice(-2).join("/");
     let count = 0;
     for (const { from, to } of graph.edges) {
       const a = files.get(from), b = files.get(to);
@@ -201,7 +202,8 @@
 
     const summary = html("div", "repo-caption");
     const counts = html("span", "repo-counts");
-    summary.append(counts, html("span", "", "Arrows point to imports"));
+    const legend = html("span", "", "Arrows point to imports");
+    summary.append(counts, legend);
     const viewport = svg("svg", {
       class: "repo-viewport", role: "group", tabindex: 0,
       "aria-label": "Repository dependency graph", "aria-describedby": id + "-help"
@@ -321,6 +323,7 @@
         ? files.size + " modules in " + nodes.length + " groups · Select a folder to explore"
         : (local ? "Neighbors · " : "") + nodes.length + " of " + files.size +
           " modules · " + edges.length + " of " + count + " links" + (large ? " · Search all modules" : "");
+      legend.textContent = "Arrows point to imports" + (nodes.some(n => n.cycle) ? " · Dashed borders mark cycles" : "");
       result.textContent = matches.length ? (matches.indexOf(current) + 1) + " / " + matches.length : "No matches";
       previous.disabled = next.disabled = matches.length < 2;
       width = Math.max(730, bounds.width + 88);
