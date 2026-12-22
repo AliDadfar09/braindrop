@@ -198,6 +198,7 @@ function unique(rows) {
     for (const source of sources) if (!prev.sources.includes(source)) prev.sources.push(source);
     if (prev.type === "dev") prev.type = row.type;
     if (!prev.license) prev.license = row.license;
+    if (prev.platformFor !== row.platformFor) delete prev.platformFor;
     if (row.custom) prev.custom = true;
   }
   return [...out.values()];
@@ -278,6 +279,7 @@ export async function auditProject(root, { deep = false, offline = false, manife
   const declarationsFound = declarations(manifests, locks, report);
   const installs = locks.flatMap(lock => lock.entries.map(entry => ({
     name: entry.name, version: entry.version, ecosystem: lock.ecosystem, type: entry.dev === undefined ? "unspecified" : entry.dev ? "dev" : "runtime",
+    platformFor: entry.platformFor,
     custom: entry.custom, license: entry.license, source: lock.file, resolution: "locked",
   })));
   distinguishLicenses(deep ? [...declarationsFound, ...installs] : declarationsFound, report);

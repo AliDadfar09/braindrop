@@ -1,6 +1,7 @@
 // braindrop · PROJECT.md rendering + idempotent marker-block merging. Pure functions.
 import { renderArchitecture } from "./architecture.js";
 import { renderKnowledge } from "./knowledge.js";
+import { platformSummary, reviewFindings } from "./licenses.js";
 import { redactSecrets } from "./llm.js";
 
 const code = (v) =>
@@ -195,12 +196,13 @@ function buildSections(data) {
         "Deep audit · " + ok + " OK · " + watch + " review · " + risk + " risk · " + unknown + " unknown",
         "",
       );
-      for (const r of [...flagged]
-        .sort((a, b) => Number(b.level === "risk") - Number(a.level === "risk"))
-        .slice(0, 20))
+      const findings = reviewFindings(flagged);
+      for (const r of findings.slice(0, 20))
         riskLines.push(
-          "- " + code(r.name + "@" + r.version) + " · " + r.level + " · " + code(r.licenseId) + " · " + r.label,
+          "- " + code(r.name + "@" + r.version) + platformSummary(r) + " · " + r.level + " · " + code(r.licenseId) + " · " + r.label,
         );
+      if (findings.length > 20)
+        riskLines.push("", "Showing 20 of " + findings.length + " findings. Use `--json` for the full list.");
     } else riskLines.push("", "Use `--deep` to audit locked package versions.");
   }
   const audit = data.auditCoverage;

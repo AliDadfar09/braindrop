@@ -1,7 +1,11 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { runInNewContext } from "node:vm";
-import { dashboardHandler, serveDashboard } from "../src/lib/dashboard.js";
+import { execFileSync } from "node:child_process";
+import { mkdtempSync, mkdirSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { dashboardHandler, githubSourceBase, serveDashboard } from "../src/lib/dashboard.js";
 import { buildArchitecture } from "../src/lib/architecture.js";
 
 function sample() {
@@ -31,7 +35,7 @@ function request(handler, url, { method = "GET", host = "127.0.0.1:4173", ...hea
 
 test("dashboard allows only local same-origin reads from its asset list", async () => {
   const handler = dashboardHandler(() => { throw Error("No scan expected"); });
-  for (const [url, mime] of [["/", "text/html"], ["/dashboard.css", "text/css"], ["/dashboard.js", "text/javascript"]]) {
+  for (const [url, mime] of [["/", "text/html"], ["/dashboard.css", "text/css"], ["/dashboard.js", "text/javascript"], ["/graph.js", "text/javascript"], ["/graph.css", "text/css"]]) {
     const r = await request(handler, url);
     assert.equal(r.status, 200);
     assert.ok(r.headers["Content-Type"].startsWith(mime));
@@ -80,7 +84,9 @@ test("dashboard starts, traces a module, filters and switches views in a minimal
     focus() {}
     scrollIntoView() {}
   }
-  const handler = dashboardHandler(sample);
+  const handler = dashboardHandler(sample, {
+    sourceBase: () => "https://github.com/owner/demo/blob/" + "a".repeat(40) + "/",
+  });
   const html = (await request(handler, "/")).text;
   const ids = Object.fromEntries([...html.matchAll(/id="([a-z]+)"/g)].map(m => [m[1], new Element("div")]));
   const document = { getElementById: id => ids[id], createElement: tag => new Element(tag) };
@@ -93,12 +99,16 @@ test("dashboard starts, traces a module, filters and switches views in a minimal
   await runInNewContext(source, { document, fetch });
   assert.equal(ids.report.hidden, false);
   assert.equal(ids.description.textContent, "<strong>demo</strong>");
+  assert.equal(ids.view.querySelector("h2").textContent, "Repository health");
+  ids.nav.children.find(tab => tab.textContent === "Architecture").click();
+  assert.ok(ids.view.all().some(e => e.tag === "a" && e.href.endsWith("/entry.js#L1") && e.rel === "noopener noreferrer"));
   const input = ids.view.querySelector("input");
   input.value = "db";
   input.input();
   ids.view.all().find(n => n.textContent === "db.js" && n.click).click();
   assert.ok(ids.view.all().some(n => n.textContent === "Related tests · 1"));
   for (const tab of ids.nav.children) {
+    if (["Overview", "Graph"].includes(tab.textContent)) continue;
     tab.click();
     assert.ok(ids.view.querySelector("input"));
   }
@@ -119,4 +129,65 @@ test("real dashboard server binds to the loopback interface only", async t => {
   const response = await fetch("http://127.0.0.1:" + port + "/api/report");
   assert.equal(response.status, 200);
   assert.equal((await response.json()).target.name, "demo");
+});
+
+test("source links are pinned to a credential-free GitHub origin and handle repository subfolders", t => {
+  const root = mkdtempSync(join(tmpdir(), "bd-links-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const git = (...args) => execFileSync("git", args, { cwd: root, stdio: "ignore" });
+  git("init", "-q");
+  git("remote", "add", "origin", "git@github.com:owner/repo.git");
+  assert.equal(githubSourceBase(root), null);
+  git("-c", "user.name=Test", "-c", "user.email=t@example.test", "-c", "commit.gpgsign=false",
+    "-c", "core.hooksPath=/dev/null", "commit", "--allow-empty", "-m", "fixture");
+  const sub = join(root, "sub folder");
+  mkdirSync(sub);
+  assert.match(githubSourceBase(sub), /^https:\/\/github\.com\/owner\/repo\/blob\/[a-f0-9]{40,64}\/sub%20folder\/$/);
+  for (const remote of ["https://user:secret@github.com/owner/repo", "https://github.com.evil.test/owner/repo",
+    "https://github.com/owner/..", "file:///tmp/demo", "https://github.com/owner/repo?token=x"]) {
+    git("remote", "set-url", "origin", remote);
+    assert.equal(githubSourceBase(root), null);
+  }
+});
+
+test("only an explicit same-origin explanation can run against an existing scan", async () => {
+  const url = "/api/explain?file=db.js";
+  const headers = { method: "POST", origin: "http://127.0.0.1:4173", "x-braindrop": "explain" };
+  assert.equal((await request(dashboardHandler(sample), url, headers)).status, 405);
+  const calls = [];
+  let resolve;
+  const handler = dashboardHandler(sample, { explain: (report, file) => {
+    calls.push([report.target.name, file]);
+    return new Promise(done => { resolve = done; });
+  } });
+  assert.equal((await request(handler, url, headers)).status, 409);
+  const report = JSON.parse((await request(handler, "/api/report")).text);
+  assert.equal(report.canExplain, true);
+  assert.equal((await request(handler, url)).status, 404);
+  for (const opts of [{ origin: undefined }, { origin: "http://elsewhere.test" }, { "x-braindrop": "" }])
+    assert.equal((await request(handler, url, { ...headers, ...opts })).status, 403);
+  for (const query of ["file=../x", "file=db.js&file=test.js", "prompt=custom", "file=", "model=x"])
+    assert.equal((await request(handler, "/api/explain?" + query, headers)).status, 400);
+  const first = request(handler, url, headers);
+  assert.equal((await request(handler, url, headers)).status, 429);
+  resolve({ ok: true, provider: "lmstudio", model: "local", text: "OK", source: "secret" });
+  const output = JSON.parse((await first).text);
+  assert.equal(output.text, "OK");
+  assert.equal(output.source, undefined);
+  const second = request(handler, "/api/explain", headers);
+  resolve({ ok: false, error: "No model", hint: "Select a model." });
+  assert.equal((await second).status, 502);
+  assert.deepEqual(calls, [["demo", "db.js"], ["demo", undefined]]);
+});
+
+test("expanding license reviews retains all audited versions and hides raw flags", async () => {
+  const shared = { version: "1.0.0", ecosystem: "npm", resolution: "locked", source: "package-lock.json",
+    level: "watch", label: "file-level copyleft", licenseId: "MPL-2.0", flags: ["private"] };
+  const rows = [{ ...shared, name: "demo" }, { ...shared, name: "demo-linux", platformFor: "demo" }];
+  const handler = dashboardHandler(() => ({ ...sample(), lockStats: { deep: { rows, watch: 2 } } }));
+  const data = JSON.parse((await request(handler, "/api/report")).text);
+  assert.deepEqual(data.lockSummary, { total: 2, watch: 2 });
+  assert.equal(data.locked.length, 1);
+  assert.deepEqual(data.locked[0].variants, ["demo", "demo-linux"]);
+  assert.equal(data.locked[0].flags, undefined);
 });

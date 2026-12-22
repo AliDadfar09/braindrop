@@ -5,6 +5,7 @@ import { basename, join } from "node:path";
 
 function npmPackages(doc, issue) {
   const entries = [];
+  const owners = new Map();
   if (!doc?.packages || typeof doc.packages !== "object" || Array.isArray(doc.packages)) {
     issue("Expected the packages map from an npm v2/v3 lockfile");
     return entries;
@@ -20,6 +21,22 @@ function npmPackages(doc, issue) {
     const custom = pkg.resolved && !/^https:\/\/registry\.npmjs\.org\//i.test(pkg.resolved);
     const actual = typeof pkg.name === "string" && pkg.name ? pkg.name : name;
     entries.push({ name: actual, path, version: pkg.version, dev: !!pkg.dev, license: pkg.license, custom });
+    if (!custom && pkg.optionalDependencies && typeof pkg.optionalDependencies === "object") {
+      for (const [child, spec] of Object.entries(pkg.optionalDependencies)) {
+        if (spec !== pkg.version || !child.startsWith(actual + "-")) continue;
+        const key = child + "@" + spec;
+        owners.set(key, owners.has(key) && owners.get(key) !== actual ? null : actual);
+      }
+    }
+  }
+  // Verify the declared platform against the suffix as well as the parent's exact pin.
+  for (const entry of entries) {
+    const owner = owners.get(entry.name + "@" + entry.version);
+    if (!owner || entry.custom) continue;
+    const { os, cpu } = doc.packages[entry.path];
+    const suffix = entry.name.slice(owner.length + 1).split("-");
+    if ([os, cpu].some(list => Array.isArray(list) && list.some(tag => suffix.includes(tag))))
+      entry.platformFor = owner;
   }
   return entries;
 }

@@ -166,3 +166,38 @@ footer span { margin: 0 5px }
   table { min-width: 550px }
   th, td { padding: 10px 14px }
 }
+
+.source { color: var(--accent); text-underline-offset: 3px; overflow-wrap: anywhere; font-size: 13px }
+.source:hover { text-decoration-thickness: 2px }
+.health-cards, .overview-lists { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; padding: 0 20px 20px }
+.health-item { flex-direction: column; align-items: flex-start; text-align: left; padding: 16px; justify-content: flex-start }
+.health-item .badge { font-size: 15px; font-variant-numeric: tabular-nums }
+.health-item .detail { font-size: 13px; font-weight: 400; color: var(--sub); overflow-wrap: anywhere }
+.overview-lists { grid-template-columns: repeat(2, minmax(0, 1fr)); padding-top: 20px; gap: 32px }
+.overview-list h3 { margin-bottom: 12px }
+.overview-row, .module-links, .answer-heading, .location { display: flex; align-items: center; gap: 8px }
+.overview-row, .answer-heading { justify-content: space-between }
+.overview-row { border-top: 1px solid var(--line); padding: 4px 0 }
+.overview-row .file, .location .file { border: none; color: var(--accent); padding: 6px 0 }
+.overview-row small, .module-links, .overview-row .source { flex: none; max-width: 43% }
+.module-links { flex-wrap: wrap; justify-content: flex-end }
+.explanation { border-top: 1px solid var(--line); background: #fafcfb; padding: 20px; font-size: 14px; overflow-wrap: anywhere }
+.explanation p { margin: 6px 0; max-width: 85ch }
+.answer-heading { flex-wrap: wrap }
+.answer { white-space: pre-wrap }
+.explain { background: var(--accent); color: #fff }
+.evidence { display: grid }
+.variants { border: 0; font-size: 12px }
+.variants summary { padding: 0 0 4px; font-size: 13px }
+.location { font: 12px/1.5 var(--mono); color: var(--sub); flex-wrap: wrap }
+@media (max-width: 960px) {
+  .health-cards { grid-template-columns: repeat(2, minmax(0, 1fr)) }
+  .overview-lists { grid-template-columns: minmax(0, 1fr); gap: 18px }
+}
+@media (max-width: 540px) {
+  .health-cards { gap: 8px; padding: 0 12px 12px }
+  .health-item { padding: 10px }
+  .health-item .badge, .health-item .detail { font-size: 12px }
+  .overview-lists, .explanation { padding: 14px }
+  .overview-row .source, .overview-row small { font-size: 12px }
+}

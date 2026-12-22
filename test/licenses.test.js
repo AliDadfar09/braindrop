@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { classifyLicense, flagAIera, normalizeLicenseField } from "../src/lib/licenses.js";
+import { classifyLicense, flagAIera, groupLicenseFindings, normalizeLicenseField } from "../src/lib/licenses.js";
 
 test("MIT → ok", () => {
   const r = classifyLicense("MIT");
@@ -38,6 +38,40 @@ test("LGPL-2.1 → watch + WEAK_COPYLEFT", () => {
   const r = classifyLicense("LGPL-2.1");
   assert.equal(r.level, "watch");
   assert.ok(r.flags.some((f) => f.code === "WEAK_COPYLEFT"));
+});
+
+test("MPL-2.0 is a recognized file-level review, including in license expressions", () => {
+  for (const id of ["MPL-2.0", "mpl-2.0", "Mozilla Public License 2.0", "MIT AND MPL-2.0"]) {
+    const r = classifyLicense(id);
+    assert.equal(r.level, "watch");
+    assert.match(r.label, /file-level copyleft/);
+    assert.deepEqual(r.flags.map(f => f.code), ["FILE_COPYLEFT"]);
+  }
+  assert.equal(classifyLicense("MIT OR MPL-2.0").level, "ok");
+  assert.equal(classifyLicense("MPL-2.0 AND GPL-3.0-only").level, "risk");
+  assert.equal(classifyLicense("MPL-2.0-custom").flags[0].code, "CUSTOM_LICENSE");
+});
+
+test("only equivalent platform reviews with the same locked parent are grouped", () => {
+  const base = { name: "@org/engine", ecosystem: "npm", source: "package-lock.json", resolution: "locked",
+    type: "dev", version: "2.0.0", licenseId: "MPL-2.0", level: "watch", label: "file-level copyleft",
+    flags: [{ code: "FILE_COPYLEFT" }] };
+  const variant = { ...base, name: "@org/engine-linux-arm64", platformFor: base.name };
+  const separate = [
+    { name: "@org/engine-lookalike", platformFor: undefined },
+    { version: "2.1.0" }, { licenseId: "LGPL-2.1" }, { source: "tools/package-lock.json" },
+    { flags: [{ code: "COMMERCIAL_RESTRICTION" }] }, { type: "runtime" }, { ecosystem: "pypi" },
+    { resolution: "pinned" }, { level: "risk" }, { level: "unknown" },
+  ].map((differences, i) => ({ ...variant, name: base.name + "-other-" + i, ...differences }));
+  const rows = [variant, base, ...separate];
+  const copy = structuredClone(rows);
+  assert.deepEqual(groupLicenseFindings(rows), [{ ...base, variants: [base.name, variant.name] }, ...separate]);
+  assert.deepEqual(rows, copy);
+  assert.deepEqual(groupLicenseFindings([variant]), [variant]);
+  for (const level of ["unknown", "risk", "ok"]) {
+    const pair = [{ ...base, level }, { ...variant, level }];
+    assert.deepEqual(groupLicenseFindings(pair), pair);
+  }
 });
 
 test("'SEE LICENSE IN LICENSE.md' → watch + NO_LICENSE_DECLARED", () => {

@@ -1,8 +1,20 @@
-# Braindrop 2.0 implementation checklist
+# Braindrop implementation checklist
 
 [Quick start](../README.md) · [Workflow diagrams](WORKFLOWS.md) · [Generated repository report](../PROJECT.md)
 
-This checklist records the features and verification work for 2.0. The release links below show merge and publication status.
+## 2.1 preview
+
+- [x] Identify MPL-2.0 and group matching platform builds in reports while preserving the full JSON audit.
+- [x] Resolve imported JSON as data and include it in impact analysis.
+- [x] Add a searchable dependency graph with zoom, pan, keyboard navigation and a folder view for large projects.
+- [x] Explain the repository or a selected module through optional, loopback-only LM Studio inference.
+- [x] Link health findings to report sections and source references to the scanned GitHub commit.
+- [x] Cover the graph, local explanation endpoint, source links and license grouping with regression tests.
+- [ ] Merge and publish 2.1.0 after release approval.
+
+## 2.0 release record
+
+The sections below record the features and verification work for 2.0. The release links show merge and publication status.
 
 ## Reliability and coverage
 
