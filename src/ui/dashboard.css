@@ -201,3 +201,30 @@ footer span { margin: 0 5px }
   .overview-lists, .explanation { padding: 14px }
   .overview-row .source, .overview-row small { font-size: 12px }
 }
+
+.project-tools { display: flex; align-items: center; gap: 10px; padding-top: 22px; font-size: 14px }
+.project-tools label { color: var(--sub) }
+#repository { max-width: 46%; text-overflow: ellipsis }
+.download { color: var(--accent); font-weight: 600; text-decoration: none; margin-left: auto; padding: 8px 0 }
+.download:hover { text-decoration: underline }
+.score { border: 0; margin: 0 20px 16px; background: var(--bg); padding: 0 16px; border-radius: 8px }
+.score summary { list-style-position: inside; font-size: 14px }
+.score-value { margin-right: 12px; font-size: 22px; letter-spacing: -.04em; font-variant-numeric: tabular-nums }
+.score p { margin: 0 0 12px; font-size: 14px }
+.deduction { display: grid; grid-template-columns: 1fr minmax(120px, 25%) 46px; width: 100%; text-align: left; padding: 8px 0; background: transparent; border: 0; border-top: 1px solid var(--line); border-radius: 0 }
+.deduction .badge { text-align: center }
+.review-link { width: 100%; border: 0; border-radius: 0; border-top: 1px solid var(--line); padding: 14px 20px; background: #fafcfb; color: var(--accent); text-align: left; justify-content: flex-start }
+.explanation:first-child { border-top: 0; border-bottom: 1px solid var(--line) }
+.explanation p.reading { max-width: 105ch }
+.optional { margin-top: 12px }
+@media (max-width: 660px) {
+  .project-tools { gap: 6px; font-size: 13px; flex-wrap: wrap; padding-top: 14px }
+  .project-tools label { display: none }
+  #repository { max-width: 100%; width: 100% }
+  .deduction { grid-template-columns: minmax(0, 1fr) 44px; gap: 2px }
+  .deduction small { grid-column: 1 }
+  .deduction .badge { grid-row: 1 / 3; grid-column: 2 }
+  .score { margin-inline: 12px; padding: 0 10px }
+  .score summary { font-size: 13px }
+  .score-value { font-size: 18px }
+}

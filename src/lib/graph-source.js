@@ -1,7 +1,7 @@
 // Static hints only. Never evaluate a module, load a project plugin or retain source text.
 // A small token stream lets multiline imports work without treating comments, docstrings
 // and code examples in string literals as live imports or endpoints.
-function tokens(text, language) {
+export function tokens(text, language) {
   const python = language === "Python";
   const js = language === "JavaScript" || language === "TypeScript";
   const items = [];

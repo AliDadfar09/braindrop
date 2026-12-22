@@ -27,6 +27,12 @@
     </div>
   </header>
   <main class="width">
+    <div class="project-tools" id="projects" hidden>
+      <label for="repository">Repository</label>
+      <select id="repository" aria-label="Switch repository"></select>
+      <button type="button" id="choose">Add folder</button>
+      <a id="download" class="download" download title="Includes project metadata and source references. Excludes project notes.">Export HTML ↓</a>
+    </div>
     <p id="error" role="alert" hidden></p>
     <div id="report" hidden>
       <div class="summary">

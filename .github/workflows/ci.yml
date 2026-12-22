@@ -57,6 +57,8 @@ jobs:
         run: |
           PLAYWRIGHT_DIR="$RUNNER_TEMP/browser" ARTIFACT_DIR="$RUNNER_TEMP/dashboard-screens" \
             BRAINDROP_CLI="$RUNNER_TEMP/package/src/index.js" node test/e2e/dashboard.mjs
+      - name: Check public GitHub URL scanning and cleanup
+        run: BRAINDROP_CLI="$RUNNER_TEMP/package/src/index.js" node test/e2e/github.mjs
       - name: Save dashboard screenshots
         if: always()
         uses: actions/upload-artifact@v4

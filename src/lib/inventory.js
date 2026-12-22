@@ -1,5 +1,5 @@
 // One bounded file inventory shared by all scanners. Never follow repository symlinks.
-import { lstatSync, readdirSync, readFileSync } from "node:fs";
+import { openSync, closeSync, readSync, lstatSync, readdirSync, readFileSync } from "node:fs";
 import { basename, extname, join } from "node:path";
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
@@ -77,6 +77,15 @@ function gitPaths(root, warnings) {
   }
 }
 
+function generatedHtml(path) {
+  const header = "<!doctype html>\n<!-- braindrop:offline-report -->";
+  const fd = openSync(path, "r");
+  try {
+    const buffer = Buffer.alloc(header.length);
+    return readSync(fd, buffer, 0, buffer.length, 0) === header.length && buffer.toString() === header;
+  } finally { closeSync(fd); }
+}
+
 export function inventory(root, { maxFiles = 10000, maxBytes = 64 * 1024 * 1024, previous } = {}) {
   const files = [],
     warnings = [],
@@ -148,6 +157,10 @@ export function inventory(root, { maxFiles = 10000, maxBytes = 64 * 1024 * 1024,
         const stat = lstatSync(full);
         if (!stat.isFile()) {
           skipped.symlink++;
+          continue;
+        }
+        if (/\.html$/i.test(name) && generatedHtml(full)) {
+          skipped.generated++;
           continue;
         }
         if (stat.size > (manifest ? 16 * 1024 * 1024 : 1024 * 1024)) {

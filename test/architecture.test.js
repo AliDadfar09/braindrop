@@ -6,6 +6,31 @@ const file = (path, text, scope = "runtime") => ({ path, text, scope });
 const graphOf = (...files) => buildArchitecture(".", files);
 const node = (graph, path) => graph.nodes.find(n => n.path === path);
 
+test("explicit CSS imports resolve to stylesheet leaves with reverse impact", () => {
+  const g = graphOf(
+    file("app.tsx", 'import "./theme.css";\nimport "./missing.css";\nimport "./unused";'),
+    file("theme.css", '@import "./other.css"; /* require("pg") */'),
+    file("other.css", "body { color: red }"), file("unused.css", ""),
+    file("missing.css.js", ""),
+  );
+  assert.deepEqual(node(g, "theme.css"), { path: "theme.css", scope: "asset", language: "CSS", exports: [] });
+  assert.equal(node(g, "other.css"), undefined);
+  assert.equal(node(g, "unused.css"), undefined);
+  assert.deepEqual(g.edges, [{ from: "app.tsx", to: "theme.css", line: 1, kind: "import" }]);
+  assert.deepEqual(analyzeImpact(g, "theme.css").dependents, ["app.tsx"]);
+  assert.deepEqual(g.unresolved.map(r => r.specifier), ["./missing.css", "./unused"]);
+  assert.deepEqual(g.databases, []);
+});
+
+test("relative imports into skipped node_modules are separate from missing local files", () => {
+  const g = graphOf(file("tools/test.mjs", 'import "../ui/node_modules/playwright/index.mjs";\nimport "./node_modules-backup/demo.js";'));
+  assert.deepEqual(g.excludedImports, [{ path: "tools/test.mjs", line: 1,
+    specifier: "../ui/node_modules/playwright/index.mjs", reason: "Excluded dependency directory" }]);
+  assert.deepEqual(g.edges, []);
+  assert.deepEqual(g.unresolved.map(r => r.specifier), ["./node_modules-backup/demo.js"]);
+  assert.match(renderArchitecture(g), /Excluded imports[\s\S]*playwright\/index.mjs[\s\S]*tools\/test.mjs:1/);
+});
+
 test("JSON imports become data leaves with reverse impact and no retained values", () => {
   const g = graphOf(
     file("package.json", '{"name":"example","version":"1.0.0","privateValue":"omit-me"}', "config"),
@@ -263,4 +288,52 @@ test("new files resolve cached modules without duplicate entry points or package
   assert.deepEqual(after.entrypoints, before.entrypoints);
   assert.deepEqual(after.entrypoints.map(e => [e.path, e.line]), [["web/start.js", 2], ["app/__main__.py", 1]]);
   assert.deepEqual(after.cycles, []);
+});
+
+test("TypeScript entry points map explicit package-local output directories and retain declaration lines", () => {
+  const g = graphOf(
+    file("pkg/package.json", `{
+  "name": "library",
+  "main": "./dist/index.js",
+  "bin": { "run": "./dist/tasks/cli.js" },
+  "exports": { ".": { "import": "./dist/public.mjs" } },
+  "module": "./dist/node.cjs"
+}`, "config"),
+    file("pkg/tsconfig.json", '{"compilerOptions":{"rootDir":"./src/","outDir":"./dist/"}}', "config"),
+    file("pkg/src/index.ts", "export const ready = 1;"),
+    file("pkg/src/tasks/cli.ts", "import '../index.js';"),
+    file("pkg/src/public.mts", "export * from './index.js';"),
+    file("pkg/src/node.cts", ""),
+    file("caller.ts", 'import "library";'),
+  );
+  assert.deepEqual(g.entrypoints.map(e => [e.kind, e.path, e.line]), [
+    ["exports", "pkg/src/public.mts", 5],
+    ["main", "pkg/src/index.ts", 3],
+    ["module", "pkg/src/node.cts", 6],
+    ["bin", "pkg/src/tasks/cli.ts", 4],
+  ]);
+  assert.ok(g.entrypoints.every(e => e.source === "pkg/package.json" && e.inferredFrom === "pkg/tsconfig.json"));
+  assert.ok(g.edges.some(e => e.from === "caller.ts" && e.to === "pkg/src/public.mts"));
+  assert.match(renderArchitecture(g), /inferred from .pkg\/tsconfig\.json/);
+});
+
+test("entry inference requires unambiguous current source, a matching output path and explicit local options", () => {
+  const pkg = file("pkg/package.json", '{"main":"./dist/boot.js"}', "config");
+  const config = file("pkg/tsconfig.json", '{"compilerOptions":{"rootDir":"src","outDir":"dist"}}', "config");
+  const source = file("pkg/src/boot.ts", "");
+  assert.equal(graphOf(pkg, config, source).entrypoints[0].path, source.path);
+  for (const fixture of [
+    [pkg, source], [pkg, config], [pkg, config, source, file("pkg/src/boot.tsx", "")],
+    [pkg, config, file(source.path, "", "test")],
+    [pkg, file("tsconfig.json", config.text), source],
+    [pkg, file(config.path, "{bad json"), source],
+    [pkg, file(config.path, '{"compilerOptions":{"outDir":"dist"}}'), source],
+    [pkg, file(config.path, '{"compilerOptions":{"rootDir":"src","outDir":"lib"}}'), source],
+    [pkg, file(config.path, '{"compilerOptions":{"rootDir":"src","outDir":"dist","noEmit":true}}'), source],
+    [pkg, file(config.path, '{"compilerOptions":{"rootDir":"../src","outDir":"dist"}}'), file("src/boot.ts", "")],
+    [file(pkg.path, '{"main":"../dist/boot.js"}'), config, file("dist/boot.js", "")],
+    [file(pkg.path, '{"main":"./dist-other/boot.js"}'), config, source],
+  ]) assert.deepEqual(graphOf(...fixture).entrypoints, []);
+  const existing = graphOf(pkg, config, source, file("pkg/dist/boot.js", ""));
+  assert.deepEqual(existing.entrypoints, [{ path: "pkg/dist/boot.js", source: pkg.path, kind: "main", line: 1 }]);
 });

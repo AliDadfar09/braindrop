@@ -2,6 +2,18 @@
 
 [Quick start](../README.md) · [Workflow diagrams](WORKFLOWS.md) · [Generated repository report](../PROJECT.md)
 
+## 2.2 preview
+
+- [x] Generate reading guides for projects and modules using static analysis.
+- [x] Scan a public GitHub URL in a disposable checkout.
+- [x] Open a desktop folder chooser directly from the dashboard.
+- [x] Switch between up to eight repositories without mixing reports.
+- [x] Surface file size and estimated function complexity with source locations.
+- [x] Flag potentially unused JavaScript and TypeScript modules and named exports for review.
+- [x] Export a self-contained HTML dashboard for one selected repository.
+- [x] Show a transparent health score with an evidence link for each deduction.
+- [ ] Merge and publish after release approval.
+
 ## 2.1 preview
 
 - [x] Identify MPL-2.0 and group matching platform builds in reports while preserving the full JSON audit.

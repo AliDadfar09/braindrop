@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
-import { existsSync, mkdtempSync, readFileSync, writeFileSync, mkdirSync, rmSync, symlinkSync } from "node:fs";
+import { existsSync, realpathSync, mkdtempSync, readFileSync, writeFileSync, mkdirSync, rmSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createScanner, version } from "../src/lib/project.js";
@@ -242,4 +242,60 @@ test("explain previews import evidence without writing or contacting a model", t
   assert.match(json(2, "explain", "--provider", "openai").error, /local LM Studio/);
   assert.match(json(2, "serve", "--llm", "--provider", "custom").error, /local LM Studio/);
   assert.equal(json(1, "explain", "--base-url", "https://example.org/v1").ok, false);
+});
+
+test("static explanations work without keys, providers, or writes, including with --file", t => {
+  const { dir, put, get, json, run } = fixture(t);
+  put("package.json", { main: "index.js", description: "Simple calculator." });
+  put("index.js", 'import { add } from "./math.js";');
+  put("math.js", "export const add = (a,b) => a+b;");
+  const whole = json(0, "explain");
+  assert.equal(whole.provider, "static");
+  assert.match(whole.text, /Simple calculator.*\n.*\nStart with index.js/);
+  const focus = json(0, "explain", "--file", "./math.js", "--offline");
+  assert.match(focus.text, /exports add.*index.js/);
+  assert.equal(run("explain", "--file", "../outside").status, 2);
+  assert.equal(existsSync(join(dir, "PROJECT.md")), false);
+  assert.equal(existsSync(join(dir, ".braindrop")), false);
+  const report = json(0, "--offline", "--write");
+  assert.match(get("PROJECT.md"), /Reading guide/);
+  assert.ok(get("PROJECT.md").includes(report.health.score + "/100"));
+  assert.ok(report.complexity && report.unused);
+});
+
+test("standalone exports escape script data, skip private values and keep a report current", t => {
+  const { dir, put, get, json, run } = fixture(t);
+  put("package.json", { description: "</script><script>alert('unsafe')</script> $&", scripts: { start: "hidden-command" } });
+  put("main.js", "const message = 'private-source'; const a = process.env.TEST_TOKEN;");
+  put(".env", "TEST_TOKEN=private-value");
+  json(0, "--write", "--offline");
+  const exported = json(0, "export", "--output", "project.html");
+  assert.equal(exported.output, join(realpathSync(dir), "project.html"));
+  const html = get("project.html");
+  assert.match(html, /connect-src 'none'/);
+  assert.doesNotMatch(html, /private-value|private-source|hidden-command|<script>alert|<script src=|<link rel="stylesheet"/);
+  assert.ok(!html.includes(dir));
+  const snapshot = JSON.parse(html.match(/id="snapshot">([^<]+)<\/script>/)[1]);
+  assert.equal(snapshot.canExplain, false);
+  assert.equal(snapshot.canPick, false);
+  assert.equal(snapshot.projects, undefined);
+  assert.match(snapshot.signals.description, /<script>alert.*\$&/);
+  assert.equal(run("check").status, 0);
+  assert.equal(run("export", "--output", "project.html").status, 2);
+  assert.equal(run("export", "--force", "--output", "project.html").status, 0);
+  assert.equal(run("export", "--force", "--output", "main.js").status, 2);
+  symlinkSync("main.js", join(dir, "trap.html"));
+  assert.equal(run("export", "--force", "--output", "trap.html").status, 2);
+  assert.match(get("main.js"), /private-source/);
+});
+
+test("remote operations reject invalid URLs, offline requests and writes before checkout", t => {
+  const { json } = fixture(t);
+  const url = "https://github.com/owner/repo";
+  for (const args of [[url, "--offline"], ["serve", url, "--offline"], ["export", url, "--offline"]])
+    assert.match(json(2, ...args).error, /network access/);
+  for (const args of [[url, "--write"], ["watch", url], ["lesson", "list", url]])
+    assert.match(json(2, ...args).error, /temporary/);
+  assert.match(json(2, "https://github.com/team/repo/tree/main").error, /public repository URL/);
+  assert.match(json(2, "serve", ...Array(9).fill(".")).error, /eight/);
 });

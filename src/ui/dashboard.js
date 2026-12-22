@@ -24,6 +24,8 @@ const matches = (items, q) => !q || items.map(cell => cell?.text ?? cell).join("
 
 let data, selected, section = "Overview", moduleQuery = "", moduleScope = "All";
 let nodeIndex, imports, incoming;
+const snapshotElement = $("snapshot");
+const repositoryQuery = id => id ? "?repo=" + id : "";
 
 function indexGraph(graph) {
   nodeIndex = new Map(graph.nodes.map(n => [n.path, n]));
@@ -97,11 +99,10 @@ const explanations = new Map();
 function explanation(file) {
   const box = el("section", "explanation");
   const title = el("h3", "", file ? "Module explanation" : "How this project works");
-  if (!data.canExplain) {
-    box.append(title, el("p", "", "To enable local explanations, start the dashboard with"),
-      el("code", "", "braindrop serve --deep --llm --model MODEL_ID"));
-    return box;
-  }
+  const lines = file ? [data.guide?.modules.find(m => m.path === file)?.text] : data.guide?.overview;
+  box.append(group("answer-heading", title, badge("Static analysis", "ok")));
+  for (const line of lines ?? []) if (line && (!line.startsWith("Project description — ") || data.stack)) box.append(el("p", "reading", line));
+  if (!data.canExplain) return box;
   const output = el("p", "answer", explanations.get(file) || "Uses scan metadata and import evidence. Check the result against the source.");
   output.setAttribute("role", "status");
   const action = button("explain", "Explain with LM Studio", async () => {
@@ -109,7 +110,8 @@ function explanation(file) {
     action.disabled = true;
     output.textContent = "Waiting for the local model…";
     try {
-      const response = await fetch("/api/explain" + (file ? "?file=" + encodeURIComponent(file) : ""), {
+      const query = repositoryQuery(snapshot.repo);
+      const response = await fetch("/api/explain" + query + (file ? (query ? "&" : "?") + "file=" + encodeURIComponent(file) : ""), {
         method: "POST", headers: { "X-Braindrop": "explain" },
       });
       if (response.status === 429) {
@@ -129,7 +131,35 @@ function explanation(file) {
       action.disabled = false;
     }
   });
-  box.append(group("answer-heading", title, action), output);
+  box.append(group("answer-heading optional", el("h3", "", "Optional local model"), action), output);
+  return box;
+}
+
+function scorePanel() {
+  const { score, rules, partial } = data.health;
+  const box = el("details", "score");
+  const heading = el("summary");
+  heading.append(el("strong", "score-value", score === null ? "Unscored" : score + "/100"),
+    el("span", "", score === null ? "No supported runtime code" :
+      (partial ? "Partial scan · " : "") + "How the score works"));
+  box.append(heading);
+  if (score === null) return box;
+  box.append(el("p", "", "Start at 100. Each finding costs the listed points up to its limit. This score helps prioritize reviews. It cannot certify correctness or security."));
+  for (const rule of rules) {
+    const row = button("deduction", "", () => {
+      if (rule.section === "Architecture") {
+        moduleQuery = "";
+        moduleScope = rule.label.startsWith("No test") ? "Tests" : "All";
+      }
+      navigate(rule.section);
+    });
+    const detail = rule.total !== undefined ?
+      rule.total ? rule.occurrences + " / " + rule.total + " × 20 · round up" : "No measured files" :
+      rule.occurrences + " × " + rule.weight + " · limit " + rule.cap;
+    row.append(el("span", "", rule.label), el("small", "", detail),
+      badge(rule.points ? "−" + rule.points : "0", rule.points ? "watch" : "ok"));
+    box.append(row);
+  }
   return box;
 }
 
@@ -157,7 +187,7 @@ function overviewView() {
   const paths = group("overview-list", el("h3", "", "Entry points"));
   for (const e of graph.entrypoints.slice(0, 5)) {
     paths.append(group("overview-row", nodeIndex.has(e.path) ? pathButton(e.path, inspectModule, e.path) : el("code", "", e.path),
-      sourceLink(e.source, e.line, e.kind + (e.line ? " · L" + e.line : ""))));
+      sourceLink(e.source, e.line, e.kind + (e.inferredFrom ? " (inferred)" : "") + (e.line ? " · L" + e.line : ""))));
   }
   if (!graph.entrypoints.length) paths.append(el("p", "", "No entry points detected."));
   const hubs = group("overview-list", el("h3", "", "Most imported modules"));
@@ -167,8 +197,12 @@ function overviewView() {
     el("small", "", count + (count === 1 ? " importer" : " importers"))));
   if (!popular.length) hubs.append(el("p", "", "No internal imports detected."));
   return group("stack",
-    group("sheet", group("panel-title", el("h2", "", "Repository health"), button("", "Explore graph", () => navigate("Graph"))), cards),
-    group("sheet", group("overview-lists", paths, hubs), explanation()));
+    group("sheet", group("panel-title", el("h2", "", "Repository health"), button("", "Explore graph", () => navigate("Graph"))),
+      ...(data.health ? [scorePanel()] : []), cards,
+      ...(data.complexity ? [button("review-link", "Review code · " + data.complexity.findings.length +
+        " size and complexity findings · " + (data.unused.files.length + data.unused.exports.length) +
+        " unused code candidates →", () => navigate("Code review"))] : [])),
+    group("sheet", explanation(), group("overview-lists", paths, hubs)));
 }
 function graphView() {
   const host = el("section");
@@ -285,12 +319,13 @@ function architectureView() {
   drawList();
   drawGraph();
   const observations = [
-    ...graph.entrypoints.map(e => ["Entry point", e.kind, e.path, reference({ path: e.source, line: e.line })]),
+    ...graph.entrypoints.map(e => ["Entry point", e.kind + (e.inferredFrom ? " via " + e.inferredFrom : ""), e.path, reference({ path: e.source, line: e.line })]),
     ...graph.services.map(s => ["Service", s.kind, s.name, reference(s)]),
     ...graph.routes.map(r => ["Route", r.method, r.route, reference(r)]),
     ...graph.frameworks.map(f => ["Framework", "Import", f.name, reference(f)]),
     ...graph.databases.map(d => ["Database", "Import", d.name, reference(d)]),
     ...graph.unresolved.map(u => ["Unresolved", "Local import", u.specifier, reference(u)]),
+    ...(graph.excludedImports ?? []).map(u => ["Excluded", u.reason, u.specifier, reference(u)]),
     ...graph.cycles.map(c => ["Cycle", "Import group", c.length + " modules", c.join(", ")]),
   ];
   return group("stack", group("explorer", sidebar, panel),
@@ -383,10 +418,33 @@ function changesView() {
   const history = table("Most changed files", ["History", "Path"], (data.gitFacts?.churn ?? []).map(f => [f.commits + " commits", reference({ path: f.file })]), "No Git history.");
   return group("stack", compare, history);
 }
+function reviewView() {
+  const { complexity, unused, coverage } = data;
+  if (!complexity || !unused) return table("Code review", ["Status"], [], "Unavailable for this report.");
+  const large = complexity.thresholds.file, complex = complexity.thresholds.function;
+  const note = "Review files over " + large + " lines and functions above " + complex +
+    " estimated complexity. A function starts at one and gains points for branches. Runtime modules only.";
+  const usage = "Static JavaScript and TypeScript review covered " + unused.checkedFiles + " eligible modules and " +
+    unused.checkedExports + " named exports. " + unused.skippedDynamic + " modules skipped for uncertain loading. " +
+    "Check external callers and dynamic imports before removing anything.";
+  const skipped = Object.entries(coverage.skipped ?? {}).filter(([, n]) => n).map(([kind, n]) => n + " " + kind);
+  return group("stack",
+    table("Size and complexity", ["Finding", "Name", "Measured", "Limit", "Source"],
+      complexity.findings.map(f => [f.kind === "file" ? "Oversized file" : "Complex function", f.name,
+        f.score + (f.kind === "file" ? " lines" : " points"), f.threshold, reference(f)]),
+      "No findings in the measured code.", note),
+    table("Potentially unused code", ["Kind", "Candidate", "Evidence", "Source"], [
+      ...unused.files.map(f => ["File", label(f.path), f.reason, reference(f)]),
+      ...unused.exports.map(f => ["Export", f.name, f.reason, reference(f)]),
+    ], unused.checkedFiles ? "No candidates among eligible modules." : "No eligible JavaScript or TypeScript modules to check.", (coverage.truncated ? "Partial inventory. " : "") + usage),
+    table("Measured files", ["Scope", "Module", "Lines", "Functions", "Highest estimate"],
+      complexity.files.map(f => ["Runtime", reference(f), String(f.lines), String(f.functions), f.functions ? f.maxComplexity : "—"]),
+      "No supported runtime files.", coverage.scanned + " files scanned." + (skipped.length ? " Skipped " + skipped.join(", ") + "." : "")));
+}
 const views = {
-  Overview: overviewView, Graph: graphView, Architecture: architectureView, Licenses: riskView, "AI references": modelsView,
+  Overview: overviewView, Graph: graphView, Architecture: architectureView, "Code review": reviewView, Licenses: riskView, "AI references": modelsView,
   Environment: envView, Knowledge: () => table("Project knowledge", ["Kind", "Date", "Content"],
-    data.knowledge.map(n => [n.kind, n.date, n.content]), "No approved lessons or decisions."),
+    data.knowledge.map(n => [n.kind, n.date, n.content]), snapshotElement ? "Project notes are excluded from HTML exports." : "No approved lessons or decisions."),
   Changes: changesView,
 };
 function drawView() {
@@ -397,14 +455,57 @@ for (const name of Object.keys(views)) {
   $("nav").append(button("", name, () => navigate(name)));
 }
 
-async function refresh() {
-  $("reload").disabled = true;
+function showProjects() {
+  if (snapshotElement || !data.projects) return;
+  const picker = $("repository");
+  picker.replaceChildren(...data.projects.map((name, index) => {
+    const option = el("option", "", (index + 1) + " · " + name);
+    option.value = String(index);
+    return option;
+  }));
+  picker.value = String(data.repo);
+  $("choose").hidden = !data.canPick;
+  $("download").href = "/api/export" + repositoryQuery(data.repo);
+  $("projects").hidden = false;
+}
+function showError(message) {
+  $("error").hidden = false;
+  $("error").textContent = message;
+}
+
+async function projectAction(run) {
+  if ($("reload").disabled) return;
+  const controls = [$("reload"), $("repository"), $("choose")];
+  for (const control of controls) control.disabled = true;
+  // The picker may already show a new repository while the export still points to the previous one.
+  $("download").hidden = true;
+  try {
+    await run();
+  } finally {
+    for (const control of controls) control.disabled = false;
+    $("download").hidden = Boolean(snapshotElement) || !data;
+  }
+}
+
+async function refresh(repo = data?.repo ?? 0) {
   $("status").textContent = "Scanning repository…";
   $("error").hidden = true;
   try {
-    const response = await fetch("/api/report");
-    if (!response.ok) throw new Error("Scan failed");
-    data = await response.json();
+    let next;
+    if (snapshotElement) next = JSON.parse(snapshotElement.textContent);
+    else {
+      const response = await fetch("/api/report" + repositoryQuery(repo));
+      if (!response.ok) throw new Error("Scan failed");
+      next = await response.json();
+    }
+    if (repo !== data?.repo) {
+      selected = undefined;
+      moduleQuery = "";
+      moduleScope = "All";
+      section = "Overview";
+    }
+    data = next;
+    showProjects();
     const { target, signals, architecture, coverage, auditCoverage } = data;
     explanations.clear();
     indexGraph(architecture);
@@ -418,19 +519,35 @@ async function refresh() {
     $("stats").replaceChildren(...stats.map(([title, count]) => group("metric", el("dt", "", title), el("dd", "", count))));
     drawView();
     $("report").hidden = false;
-    $("status").textContent = "Updated " + new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+    $("status").textContent = snapshotElement ? "Offline snapshot" : "Updated " + new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
     if (coverage.truncated || auditCoverage?.complete === false) {
       $("error").textContent = [coverage.truncated ? "Some files were skipped due to scan limits." : "",
         auditCoverage?.complete === false ? "License coverage is incomplete. See the CLI report for details." : ""].filter(Boolean).join(" ");
       $("error").hidden = false;
     }
   } catch {
-    $("error").hidden = false;
-    $("error").textContent = "Unable to load the repository. Check the terminal and try another scan.";
+    if (data) $("repository").value = String(data.repo);
+    showError("Unable to load the repository. Check the terminal and try another scan.");
     $("status").textContent = "Scan failed";
-  } finally {
-    $("reload").disabled = false;
   }
 }
-$("reload").addEventListener("click", refresh);
-refresh();
+
+async function chooseFolder() {
+  $("choose").textContent = "Choosing…";
+  try {
+    const response = await fetch("/api/folder", { method: "POST", headers: { "X-Braindrop": "choose-folder" } });
+    if (response.status === 204) return;
+    if (!response.ok) return showError(await response.text());
+    await refresh((await response.json()).repo);
+  } catch {
+    showError("Could not open the folder chooser. Pass directories to braindrop serve.");
+  } finally {
+    $("choose").textContent = "Add folder";
+  }
+}
+
+$("reload").hidden = Boolean(snapshotElement);
+$("reload").addEventListener("click", () => projectAction(refresh));
+$("repository").addEventListener("change", () => projectAction(() => refresh(Number($("repository").value))));
+$("choose").addEventListener("click", () => projectAction(chooseFolder));
+projectAction(refresh);

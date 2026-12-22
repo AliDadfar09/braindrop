@@ -81,6 +81,26 @@ function buildSections(data) {
   ].join("\n");
 
   L.architecture = renderArchitecture(data.architecture);
+  if (data.guide) {
+    const safe = text => text.replace(/[\x00-\x1f`<>\[\]*_\\]/g, c => "&#" + c.charCodeAt(0) + ";");
+    L.architecture += "\n\n**Reading guide**\n\n" + data.guide.overview.map(t => "- " + safe(t)).join("\n");
+  }
+  if (data.health) {
+    const { health, complexity, unused } = data;
+    const points = health.rules.filter(r => r.points).map(r => r.label + " (−" + r.points + ")");
+    const summary = health.score === null ? "No score without supported runtime code." :
+      health.score + "/100" + (health.partial ? " · Partial coverage" : "") +
+        ". " + (points.join(" · ") || "No deductions.");
+    L.architecture += "\n\n**Repository health** · " + summary;
+    L.architecture += "\n\n**Code review** · " + complexity.findings.length + " size or complexity findings. " +
+      unused.files.length + " possibly unused files and " + unused.exports.length + " possibly unused exports. " +
+      "Reviewed " + unused.checkedFiles + " eligible modules and " + unused.checkedExports + " named exports. " +
+      "Check dynamic and external use before removal.";
+    for (const f of complexity.findings.slice(0, 5))
+      L.architecture += "\n- " + where(f) + " · " + (f.kind === "file" ? f.score + " lines" : code(f.name) + " · estimated complexity " + f.score);
+    for (const f of [...unused.files, ...unused.exports].slice(0, 5))
+      L.architecture += "\n- Review " + (f.line ? where(f) : code(f.path)) + (f.name ? " · " + code(f.name) : "");
+  }
   if (data.coverage) {
     const { scanned, skipped, warnings } = data.coverage;
     L.architecture +=
