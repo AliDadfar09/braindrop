@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Braindrop · Repository explorer</title>
+  <link rel="stylesheet" href="/dashboard.css">
+  <script src="dashboard.js" defer></script>
+</head>
+<body>
+  <header>
+    <div class="width brandbar">
+      <svg class="logo" width="30" height="32" viewBox="0 0 30 32" fill="none" aria-hidden="true">
+        <path d="M15 1C12 7 2 13 2 19a13 12 0 0 0 26 0C28 13 18 7 15 1Z" fill="currentColor"/>
+        <g stroke="white" stroke-width="1.6"><path d="M15 26V13M15 22l6-5m-6 5-6-5"/><circle cx="9" cy="17" r="1.4"/><circle cx="21" cy="17" r="1.4"/><circle cx="15" cy="12" r="1.4"/></g>
+      </svg>
+      <strong>braindrop</strong><small id="version"></small>
+      <span class="spacer"></span>
+      <span id="status" role="status">Scanning repository…</span>
+      <button id="reload" type="button">
+        <svg width="16" height="16" viewBox="0 0 20 20" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M16 8a6.5 6.5 0 1 0 0 4M16 3v5h-5"/>
+        </svg> Rescan
+      </button>
+    </div>
+  </header>
+  <main class="width">
+    <p id="error" role="alert" hidden></p>
+    <div id="report" hidden>
+      <div class="summary">
+        <div><div class="meta" id="branch"></div><h1 id="name"></h1><p id="description"></p></div>
+        <dl id="stats"></dl>
+      </div>
+      <nav aria-label="Report sections" id="nav"></nav>
+      <div id="view"></div>
+    </div>
+    <noscript>This local dashboard requires JavaScript. Run braindrop --json to read the report in your terminal.</noscript>
+  </main>
+  <footer class="width">Braindrop <span>·</span> Read-only local dashboard <span>·</span> Static analysis may miss dynamically loaded code.</footer>
+</body>
+</html>
