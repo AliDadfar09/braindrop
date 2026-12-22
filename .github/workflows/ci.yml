@@ -34,8 +34,9 @@ jobs:
           cp -R src package.json "$RUNNER_TEMP/braindrop-example/"
           node src/index.js --offline --deep --write "$RUNNER_TEMP/braindrop-example"
           node src/index.js check --deep "$RUNNER_TEMP/braindrop-example"
+
   dashboard:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
