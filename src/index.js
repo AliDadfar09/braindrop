@@ -1,203 +1,306 @@
 #!/usr/bin/env node
-// braindrop · scanner + license audit (npm/pypi/cargo) + optional LLM narrative pass
-import { readdirSync, existsSync, readFileSync } from "node:fs";
-import { join, basename, resolve } from "node:path";
-import { execSync } from "node:child_process";
-import { writeFileSync, existsSync as ex } from "node:fs";
-import { collectEcosystemDeps } from "./lib/manifests.js";
-import { fetchLicense, fetchAllWith } from "./lib/npmfetch.js";
-import { fetchPyPi } from "./lib/pypi.js";
-import { fetchCrate } from "./lib/crates.js";
-import { buildPrompt, callLLM } from "./lib/llm.js";
-import { scanModelRefs } from "./lib/models.js";
-import { scanEnvVars } from "./lib/envscan.js";
-import { readLockDeps } from "./lib/lockfile.js";
-import { fingerprintStack } from "./lib/stack.js";
-import { collectSignals, mineConventions, gitFacts as getGitFacts } from "./lib/analyze.js";
-import { renderProjectMd, mergeProject, adoptProject, hasBraindropMarkers } from "./lib/generator.js";
-import { classifyLicense, ICONS } from "./lib/licenses.js";
+import { execFileSync } from "node:child_process";
+import { redactSecrets } from "./lib/llm.js";
+import { parseArgs } from "node:util";
+import { realpathSync, statSync } from "node:fs";
+import { resolve, relative, basename } from "node:path";
+import { setTimeout as wait } from "node:timers/promises";
+import { createScanner, version } from "./lib/project.js";
+import { analyzeImpact } from "./lib/architecture.js";
 import { checkName } from "./lib/trademark.js";
+import { initAgents } from "./lib/agents.js";
+import {
+  listKnowledge,
+  addKnowledge,
+  reviewKnowledge,
+  importAgentMemory,
+  exportAgentMemory,
+} from "./lib/knowledge.js";
+import { readOrdinary } from "./lib/state.js";
 
-const args = process.argv.slice(2);
-const dirArg = args.find((a) => !a.startsWith("--"));
-const jsonMode = args.includes("--json");
-const writeMode = args.includes("--write") || args.includes("-w");
-const forceAdopt = args.includes("--force");
-const deepMode = args.includes("--deep");
-const llmModelIdx = args.indexOf("--model");
-const llmModelArg = llmModelIdx !== -1 && args[llmModelIdx + 1] && !args[llmModelIdx + 1].startsWith("--") ? args[llmModelIdx + 1] : null;
-const ROOT = resolve(dirArg || ".");
-const name = basename(ROOT);
-// single source of truth for the banner — read at runtime, never hardcoded again
-let VERSION = "0.0.0";
-try { VERSION = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")).version; } catch {}
+const HELP = `Braindrop ${version} · repository context and dependency reports
 
-const say = (s = "") => { if (!jsonMode) console.log(s); }; // stdout stays pure JSON in --json mode
+Usage
+  braindrop [scan] [dir] [options]       Inspect the current project or a directory
+  braindrop impact <file> [dir]          Find dependent modules, routes and tests
+  braindrop workspaces [dir]             Summarize each service and package
+  braindrop diff [dir]                   Compare with the last local write
+  braindrop check [dir]                  Exit 1 for a missing or stale report
+  braindrop watch [dir] [--interval ms]  Refresh changed project context locally
+  braindrop init [dir] --agent <name>    Add pointers for codex, claude, cursor or all
+  braindrop lesson list|pending [dir]    Read approved or proposed knowledge
+  braindrop lesson add "text" [dir]      Save a lesson or use --kind decision
+  braindrop lesson suggest [dir]         Queue recent fixes and reverts for review
+  braindrop lesson approve|reject ID [dir]
+  braindrop memory import file [dir] --project ID
+  braindrop memory export [dir] --project ID
+  braindrop mcp [dir] [--allow-record]   Start a local stdio server
+  braindrop serve [dir] [--port 4173]    Open a read-only loopback dashboard
+  braindrop --check-name [name]          Check public names and domain records
 
-// --- standalone name clearance: braindrop --check-name [name] ---
-if (args.includes("--check-name")) {
-  const i2 = args.indexOf("--check-name");
-  const target = args[i2 + 1] && !args[i2 + 1].startsWith("--") ? args[i2 + 1] : name;
-  console.log(`\n⚖️  braindrop — name clearance for "${target}"`);
-  const c = await checkName(target);
-  for (const l of c.lines) console.log("  " + l.replace(/\*\*/g, ""));
-  console.log(c.issues.length ? "\n  Issues:\n" + c.issues.map((i) => "   • " + i).join("\n") : "\n  No blocking issues ✓");
-  process.exit(0);
+Options
+  -w, --write          Refresh PROJECT.md and save a local snapshot
+  --force              Preserve an existing unmanaged report as Notes
+  --json               Emit machine-readable output
+  --deep               Audit resolved lockfile versions, including transitive packages
+  --verify-models      Check declared licenses of explicit Hugging Face IDs
+  --strict             Exit 1 for risk-level dependencies in the requested scan
+  --fail-unknown       Also exit 1 for an incomplete audit or truncated scan
+  --offline            Skip external APIs. Explicit local model requests are allowed
+  --no-trademark       Skip automatic name lookups on write
+  --llm                Add an optional narrative with --write
+  --provider NAME      openai | anthropic | lmstudio | ollama | custom
+  --model ID           Select a model
+  --base-url URL       Explicit inference endpoint for local or custom providers
+  --preview-prompt     Preview a redacted prompt offline without writing
+  -h, --help           Show usage
+  -v, --version        Show version
+
+Regular scans may query package registries. Use --offline for private repositories.`;
+
+function parse(args) {
+  const flags = [
+    "json",
+    "force",
+    "deep",
+    "strict",
+    "offline",
+    "no-trademark",
+    "llm",
+    "preview-prompt",
+    "fail-unknown",
+    "verify-models",
+    "allow-record",
+    "check-name",
+  ];
+  const strings = ["provider", "model", "base-url", "agent", "project", "kind", "port", "interval"];
+  const options = Object.fromEntries([
+    ...flags.map((k) => [k, { type: "boolean" }]),
+    ...strings.map((k) => [k, { type: "string" }]),
+  ]);
+  Object.assign(options, {
+    write: { type: "boolean", short: "w" },
+    help: { type: "boolean", short: "h" },
+    version: { type: "boolean", short: "v" },
+  });
+  return parseArgs({ args, options, allowPositionals: true });
+}
+const print = (value) =>
+  process.stdout.write((typeof value === "string" ? value : JSON.stringify(value, null, 2)) + "\n");
+function number(value, min, max) {
+  const n = Number(value);
+  if (!Number.isInteger(n) || n < min || n > max) throw Error("Expected a number between " + min + " and " + max);
+  return n;
 }
 
-function sh(cmd) {
-  try { return execSync(cmd, { cwd: ROOT, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim(); }
-  catch { return ""; }
-}
-
-// --- signals (via lib/analyze) ---
-const sig = collectSignals(ROOT);
-const { isGit, commits, branch, lastCommit } = sig;
-
-const gitFacts = isGit ? getGitFacts(ROOT) : null;
-
-say(`\n🧠 braindrop v${VERSION} — scanning "${name}"${dirArg ? ` (${ROOT})` : ""}\n`);
-say("📡 Detected signals:");
-say(`  git repo ......... ${isGit ? `yes (${commits} commits on '${branch}')` : "no"}`);
-if (lastCommit) say(`  last commit ...... ${lastCommit}`);
-say(`  manifests ........ ${sig.manifests.length ? sig.manifests.join(", ") : "none found"}`);
-say(`  top-level items .. ${sig.topLevel.map((e) => e.name).join(", ") || "(empty)"}`);
-
-// --- deps + license audit across ecosystems (npm / pypi / cargo) ---
-const fetchers = { npm: (n) => fetchLicense(n, AbortSignal.timeout(25_000)), pypi: fetchPyPi, cargo: fetchCrate };
-const ecosystems = collectEcosystemDeps(ROOT);
-const allDeps = ecosystems.flatMap((b) => b.deps.map((d) => ({ ...d, ecosystem: b.ecosystem })));
-const totalDeps = ecosystems.reduce((n, b) => n + b.deps.length, 0);
-say(`\n📦 Dependencies ..... ${totalDeps ? `${totalDeps} declared (${ecosystems.map((b) => `${b.ecosystem}: ${b.deps.length}`).join(", ")})` : "none declared ✓"}`);
-
-let auditRows = [];
-if (totalDeps) {
-  say("⚖️  License audit — fetching from registries…");
-  let done = 0;
-  for (const b of ecosystems) {
-    if (!b.deps.length) continue;
-    const fetched = await fetchAllWith(fetchers[b.ecosystem], b.deps.map((d) => d.name), {
-      concurrency: 4,
-      onProgress: jsonMode ? undefined : (n) => process.stdout.write(`   [${++done}/${totalDeps}] ${n}\n`),
-    });
-    auditRows.push(...b.deps.map((d, idx) => {
-      const f = fetched[idx];
-      if (!f || f.status !== "ok") return { ...d, ecosystem: b.ecosystem, fetch: f };
-      const cls = classifyLicense(f.licenseRaw);
-      return { ...d, ecosystem: b.ecosystem, version: f.version, licenseId: cls.id, level: cls.level, label: cls.label, flags: cls.flags, fetch: f };
-    }));
+function summary(report) {
+  const { target, signals, coverage, architecture, envInfo, modelRefs, lockStats, auditCoverage, risks } = report;
+  const lines = [
+    "Braindrop " + version + " · " + target.name,
+    [signals.branch && signals.branch + " · " + signals.commits + " commits", report.stack]
+      .filter(Boolean)
+      .join(" · "),
+    coverage.scanned +
+      " files · " +
+      architecture.nodes.length +
+      " modules · " +
+      architecture.edges.length +
+      " resolved imports · " +
+      architecture.cycles.length +
+      " cycles",
+    ...coverage.warnings,
+    ...report.hints,
+    "Entry points  " + ([...new Set(architecture.entrypoints.map((e) => e.path))].join(", ") || "none identified"),
+    "Environment   " +
+      envInfo.used.length +
+      " referenced names · " +
+      envInfo.missing.length +
+      " absent from scanned env files",
+    "AI references " +
+      (modelRefs.families.map((f) => f.family).join(", ") || "no likely model IDs") +
+      " · " +
+      modelRefs.datasets.length +
+      " datasets",
+    "Manifests     " + (auditCoverage.manifests.join(", ") || "none"),
+    "Dependencies  " + report.deps.length + " direct · " + (lockStats?.total || 0) + " locked versions",
+    ...report.deps.map(
+      (d) =>
+        "  " +
+        d.level.padEnd(8) +
+        " " +
+        d.name +
+        "@" +
+        (d.version || "?") +
+        " · " +
+        (d.licenseId || d.label) +
+        " · " +
+        d.resolution +
+        " · " +
+        d.source,
+    ),
+  ];
+  if (lockStats?.deep) {
+    const { ok, watch, risk, unknown, flagged } = lockStats.deep;
+    lines.push("Deep audit    " + ok + " OK · " + watch + " watch · " + risk + " risk · " + unknown + " unknown");
+    for (const d of flagged.slice(0, 20))
+      lines.push("  " + d.level + " · " + d.name + "@" + d.version + " · " + d.label);
   }
+  if (!auditCoverage.complete)
+    lines.push(
+      "Incomplete audit · " + auditCoverage.unknown + " unknown lookups",
+      ...auditCoverage.issues.map((i) => "  " + i.file + " · " + i.reason),
+    );
+  if (risks.length) lines.push("Risks         " + risks.map((r) => r.name + "@" + r.version).join(", "));
+  for (const f of modelRefs.licenseEvidence) for (const flag of f.flags) lines.push(f.path + " · " + flag.note);
+  for (const card of report.modelRefs.cards || [])
+    lines.push("  " + card.id + " · " + card.status + " · " + (card.license || card.reason));
+  if (report.narrative)
+    lines.push(
+      report.narrative.ok
+        ? "Analysis from " + report.narrative.model
+        : "Analysis skipped · " + report.narrative.error + " · " + report.narrative.hint,
+    );
+  if (report.written) lines.push("Updated " + report.written);
+  return lines.filter(Boolean).join("\n");
+}
 
-  if (!jsonMode) {
-    console.log("");
-    for (const r of auditRows) {
-      const tag = r.ecosystem && r.ecosystem !== "npm" ? ` [${r.ecosystem}]` : "";
-      if (r.fetch?.status !== "ok") {
-        console.log(`  ❓ ${r.name.padEnd(24)} fetch failed (${r.fetch?.error || r.fetch?.httpStatus || r.fetch?.status})`);
-        continue;
+async function main() {
+  const { values: v, positionals: args } = parse(process.argv.slice(2));
+  if (v.help) return print(HELP);
+  if (v.version) return print(version);
+  if (v["check-name"]) {
+    if (v.offline) throw Error("Name checks require external lookups.");
+    const name = args.shift() || basename(process.cwd());
+    if (args.length || !/^(?:@[\w.-]+\/)?[\w.-]+$/.test(name))
+      throw Error("Provide a single package or domain name.");
+    const result = await checkName(name);
+    print(v.json ? result : [...result.lines, ...result.issues].join("\n"));
+    if (v.strict && !result.overall) process.exitCode = 1;
+    return;
+  }
+  const commands = [
+    "scan",
+    "diff",
+    "check",
+    "watch",
+    "impact",
+    "workspaces",
+    "init",
+    "lesson",
+    "memory",
+    "mcp",
+    "serve",
+  ];
+  const cmd = commands.includes(args[0]) ? args.shift() : "scan";
+  const action = ["lesson", "memory"].includes(cmd) ? args.shift() : null;
+  const arg = cmd === "impact" || ["add", "approve", "reject", "import"].includes(action) ? args.shift() : null;
+  const root = realpathSync(resolve(args.shift() || "."));
+  if (args.length || !statSync(root).isDirectory()) throw Error("Expected one project directory. See --help.");
+  const preview = v["preview-prompt"];
+  if ((v.write && cmd !== "scan") || (preview && (v.write || cmd !== "scan")) || (v.llm && !(v.write || preview)))
+    throw Error("Use --write [--llm] with scan, or --preview-prompt on its own.");
+  if (cmd === "init") return print(initAgents(root, v.agent));
+  if (cmd === "lesson") {
+    if (action === "list" || action === "pending")
+      return print(listKnowledge(root, { pending: action === "pending" }));
+    if (action === "suggest") {
+      if (!statSync(resolve(root, ".git"), { throwIfNoEntry: false }))
+        throw Error("Git history is required for suggestions.");
+      const output = execFileSync("git", ["log", "-n", "100", "--format=%H%x09%s"], {
+        cwd: root,
+        encoding: "utf8",
+      });
+      const proposed = [];
+      for (const line of output.split("\n")) {
+        const found = /^([0-9a-f]{40,64})\t((?:fix|revert)(?:\([^)]+\))?!?: .+)$/i.exec(line);
+        if (!found || /<!--\s*braindrop:/i.test(line)) continue;
+        const row = addKnowledge(root, {
+          source: "git",
+          pending: true,
+          commit: found[1],
+          content: redactSecrets(found[2]).slice(0, 500),
+        });
+        if (row.status === "pending") proposed.push(row);
+        if (proposed.length === 10) break;
       }
-      const lic = String(r.licenseId ?? "—").slice(0, 30).padEnd(31);
-      console.log(`  ${ICONS[r.level]} ${r.name.padEnd(24)} v${String(r.version).padEnd(9)} ${lic} ${r.label}${tag}`);
-      for (const fl of r.flags) console.log(`       ↳ ⚠ ${fl.code}: ${fl.note}`);
+      return print(proposed);
     }
-    const flagged = auditRows.filter((r) => r.level !== "ok");
-    const codes = new Map();
-    for (const r of flagged) for (const f of r.flags || []) { if (!codes.has(f.code)) codes.set(f.code, []); codes.get(f.code).push(r.name); }
-    console.log("\n⚖️  Provenance summary:");
-    if (!flagged.length) console.log("   all dependencies permissive ✓ — clean bill of health");
-    else for (const [code, pkgs] of codes) console.log(`   ⚠ ${code}: ${pkgs.join(", ")}`);
+    if (action === "add") return print(addKnowledge(root, { content: arg, kind: v.kind }));
+    if (action === "approve" || action === "reject")
+      return print(reviewKnowledge(root, arg, action === "approve"));
+    throw Error("Use lesson list, pending, suggest, add, approve or reject.");
   }
-}
-
-// --- transitive inventory from package-lock.json (+ optional --deep license audit of every entry) ---
-const lockDeps = readLockDeps(ROOT);
-let lockStats = null;
-if (lockDeps?.length) {
-  const prodCount = lockDeps.filter((d) => !d.dev).length;
-  lockStats = { file: "package-lock.json", total: lockDeps.length, devCount: lockDeps.length - prodCount, prodCount, directAudited: auditRows.length };
-  say(`\n📚 Lockfile ....... ${lockStats.total} transitive packages (${prodCount} prod / ${lockDeps.length - prodCount} dev)`);
-  if (deepMode) {
-    const names = [...new Set(lockDeps.map((d) => d.name))];
-    say(`🔬 --deep: licensing all ${names.length} unique transitive packages…`);
-    let done = 0;
-    const isTTY = Boolean(process.stdout.isTTY);
-    const fetchedDeep = await fetchAllWith(fetchers.npm, names, { concurrency: 8, onProgress: jsonMode ? undefined : () => process.stdout.write(isTTY ? `\r   [${++done}/${names.length}]` : (done % 100 === 0 || done === names.length ? `   [${done}/${names.length}]…\n` : "")) });
-    if (!jsonMode && isTTY) process.stdout.write("\n");
-    let ok = 0, watch = 0, risk = 0; const flagged = [];
-    fetchedDeep.forEach((f, idx) => {
-      if (f?.status !== "ok") return; // unknown stays uncounted — honest
-      const cls = classifyLicense(f.licenseRaw);
-      if (cls.level === "ok") ok++; else if (cls.level === "risk") risk++; else watch++;
-      if (cls.level !== "ok" && !flagged.some((x) => x.name === names[idx])) flagged.push({ name: names[idx], level: cls.level, label: cls.label });
-    });
-    lockStats.deep = { ok, watch, risk, flagged };
-    say(`⚖️  Deep audit: ✅ ${ok} · 🟡 ${watch} · 🔴 ${risk}`);
-    for (const f of flagged.slice(0, 12)) console.log(`   ${f.level === "risk" ? "🔴" : "🟡"} ${f.name.padEnd(30)} ${String(f.label).slice(0, 64)}`);
+  if (cmd === "memory") {
+    const opts = { project: v.project };
+    if (action === "import" && arg)
+      return print(importAgentMemory(root, JSON.parse(readOrdinary(resolve(arg))), opts));
+    if (action === "export") return print(exportAgentMemory(root, opts));
+    throw Error("Use memory import <file> or export with --project.");
   }
-}
-
-// --- env vars + model refs (always on; cheap bounded scans) ---
-const envInfo = scanEnvVars(ROOT);
-if (!jsonMode && envInfo.used.length) say(`\n🔐 Env vars ..... ${envInfo.used.length} referenced in code${envInfo.envFileFound ? ` · ${envInfo.missing.length} missing from ${envInfo.envFileFound}` : " · no .env* file found"}`);
-const modelRefs = scanModelRefs(ROOT);
-if (!jsonMode && (modelRefs.families.length || modelRefs.datasets.length)) say(`🤖 Models ........ ${modelRefs.families.map((f) => f.family).join(", ")}${modelRefs.datasets.length ? ` + ${modelRefs.datasets.length} dataset(s)` : ""}`);
-
-// --- stack fingerprint ---
-const stack = fingerprintStack({ depNames: allDeps.map((d) => d.name), topLevelNames: sig.topLevel.map((e) => e.name) });
-if (!jsonMode && stack) say(`🏗️  Stack ........ ${stack}`);
-
-if (jsonMode) {
-  process.stdout.write(JSON.stringify({
-    tool: "braindrop", version: VERSION,
-    target: { name, path: ROOT },
-    signals: { isGit, commits, branch, description: sig.description ?? null, manifests: sig.manifests, topLevel: sig.topLevel.map((e) => e.name), languages: sig.languages, license: sig.license },
-    deps: auditRows.length ? auditRows : allDeps,
-    lockStats, stack, gitFacts, modelRefs: { families: modelRefs.families.map((f) => ({ family: f.family, ids: f.ids })), datasets: modelRefs.datasets },
-    envInfo: { used: envInfo.used.map((u) => u.name), missing: envInfo.missing, provided: envInfo.provided, envFileFound: envInfo.envFileFound },
-  }, null, 2) + "\n");
-} else if (totalDeps && !auditRows.length) {
-  console.log("   (no table — unexpected; try --json for raw output)");
-}
-
-// --- strict CI gate: exit 1 on risk-level deps (works with or without --write) ---
-if (args.includes("--strict")) {
-  const risky = auditRows.filter((r) => r.level === "risk");
-  if (risky.length) say(`\n🚨 --strict: ${risky.length} risk-level dependency(ies): ${risky.map((r) => r.name).join(", ")}`);
-  process.exitCode = risky.length ? 1 : process.exitCode;
-}
-
-// --- PROJECT.md generation (--write) ---
-if (writeMode && !jsonMode) {
-  let nameClearance = null;
-  if (!args.includes("--no-trademark")) { try { nameClearance = await checkName(name); } catch {} }
-  const conventions = mineConventions(isGit ? sh("git log -n 100 --format=%s", ROOT).split("\n").filter(Boolean) : [], sig.pkg);
-
-  // hints: languages present but no manifest declaring their deps → agents/auditors are blind there
-  const langsPresent = new Set((sig.languages || []).map((l) => l.lang));
-  const ecoHave = new Set(ecosystems.map((b) => b.ecosystem));
-  const hints = [];
-  if (langsPresent.has("Python") && !ecoHave.has("pypi")) hints.push("Python files present but no pyproject.toml/requirements.txt found — declare deps so agents and license audits can see them.");
-  if ((langsPresent.has("Rust")) && !ecoHave.has("cargo")) hints.push("Rust files present but no Cargo.toml found at the repo root.");
-
-  let data = { signals: sig, conventions, auditRows, hints, gitFacts, stack, lockStats, envInfo, modelRefs, generatedAt: new Date().toISOString(), nameCheck: ex(join(ROOT, "docs/NAME-CHECK.md")), nameClearance };
-
-  // optional LLM narrative pass (--llm): regenerates only when asked; merge keeps an existing block otherwise
-  if (args.includes("--llm")) {
-    const res = await callLLM(buildPrompt(data), process.env, { rootDir: ROOT, model: llmModelArg });
-    if (res.ok) { data.analysis = res.text; say(`\n✨ Analysis written by ${res.provider}/${res.model} — key from ${res.source}`); }
-    else if (!jsonMode) say(res.reason === "no-key" ? `\n⏭️  --llm skipped — no API key. ${res.hint}` : `\n⚠️  --llm failed (${res.error}) — ${res.hint}`);
+  const scan = createScanner(root, {
+    offline: v.offline || preview || cmd !== "scan",
+    skipName: v["no-trademark"],
+    write: v.write || cmd === "watch",
+    watch: cmd === "watch",
+    force: v.force,
+    deep: v.deep,
+    llm: v.llm,
+    verifyModels: v["verify-models"],
+    preview,
+    provider: v.provider,
+    model: v.model,
+    baseUrl: v["base-url"],
+  });
+  if (cmd === "mcp") {
+    const { serveMcp } = await import("./lib/mcp.js");
+    return serveMcp({ root, version, scan, allowRecord: v["allow-record"] });
   }
-  const mdPath = join(ROOT, "PROJECT.md");
-  let action;
-  if (!ex(mdPath)) { writeFileSync(mdPath, renderProjectMd(data)); action = "created"; }
-  else {
-    const existing = readFileSync(mdPath, "utf8");
-    if (hasBraindropMarkers(existing)) { writeFileSync(mdPath, mergeProject(existing, data)); action = "updated (managed sections refreshed, lessons preserved)"; }
-    else if (forceAdopt) { writeFileSync(mdPath, adoptProject(existing, data)); action = "adopted existing file (--force: wrapped into notes section)"; }
-    else action = null; // refuse
+  if (cmd === "serve") {
+    const { serveDashboard } = await import("./lib/dashboard.js");
+    const server = await serveDashboard({ port: number(v.port ?? 4173, 0, 65535), scan });
+    return print("http://127.0.0.1:" + server.address().port);
   }
-  if (action) say(`\n🧠 PROJECT.md ${action} → ${mdPath}`);
-  else { say(`\n⚠️  PROJECT.md exists but has no braindrop markers — left untouched. Re-run with --force to adopt it into a managed notes section.`); process.exitCode = 1; }
+  if (cmd === "watch") {
+    const interval = number(v.interval ?? 2000, 250, 3600000);
+    let initial = true;
+    while (true) {
+      const report = await scan();
+      if (initial || report.written)
+        print(v.json ? JSON.stringify(report) : summary(report) + "\nWatching for changes…");
+      initial = false;
+      await wait(interval);
+    }
+  }
+  const report = await scan();
+  if (
+    (v.strict && report.risks.length) ||
+    (v["fail-unknown"] && (!report.auditCoverage.complete || report.coverage.truncated))
+  )
+    process.exitCode = 1;
+  if (cmd === "impact") {
+    if (!arg) throw Error("Supply a module path relative to the project.");
+    const impact = analyzeImpact(report.architecture, relative(root, resolve(root, arg)));
+    if (!impact.found) process.exitCode = 1;
+    return print(impact);
+  }
+  if (cmd === "workspaces") return print(report.workspaces);
+  if (cmd === "check" || cmd === "diff") {
+    if (cmd === "check" && report.changes.stale) process.exitCode = 1;
+    return print(
+      v.json || cmd === "diff"
+        ? report.changes
+        : report.changes.stale
+          ? "PROJECT.md is stale or missing. Run braindrop --write."
+          : "PROJECT.md is current.",
+    );
+  }
+  if (preview) return print(v.json ? { prompt: report.prompt } : report.prompt);
+  print(v.json ? report : summary(report));
 }
 
-say("\n💡 --deep licenses every transitive package from the lockfile · --llm adds an AI narrative · --check-name audits names · --strict gates CI\n");
+main().catch((err) => {
+  const error = err.message || String(err);
+  if (process.argv.includes("--json")) print({ error });
+  else console.error("braindrop: " + error);
+  process.exitCode = 2;
+});

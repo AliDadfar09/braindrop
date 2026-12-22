@@ -1,11 +1,12 @@
 // braindrop · environment variable inventory — what code references vs what .env* files provide. Zero deps.
-import { readdirSync, readFileSync, statSync, existsSync } from "node:fs";
+import { readFileSync, lstatSync } from "node:fs";
+import { inventory, regular } from "./inventory.js";
 import { join, extname } from "node:path";
 
 const CODE_EXT = new Set([".js", ".mjs", ".cjs", ".ts", ".tsx", ".jsx", ".py"]);
-const SKIP_DIRS = new Set(["node_modules", ".git", "dist", "build", "coverage", "__pycache__", "target", ".next", "test-results"]);
-const JS_RE = /process\.env(?:\.([A-Z][A-Z0-9_]{1,63})|\[\s*["']([A-Z][A-Z0-9_]{1,63})["']\s*\])/g;
-const PY_RE = /(?:os\.environ(?:\[|\.get\()|(?:^|[^.\w])getenv\(\s*)["']?([A-Z][A-Z0-9_]{1,63})/gm;
+const JS_RE =
+  /(?:process|import\.meta)\.env(?:\.([A-Z][A-Z0-9_]{1,63})|\[\s*["']([A-Z][A-Z0-9_]{1,63})["']\s*\])/g;
+const PY_RE = /(?:os\.environ(?:\[|\.get\()|(?:^|[^.\w])(?:os\.)?getenv\(\s*)["']?([A-Z][A-Z0-9_]{1,63})/gm;
 
 // Pure: text → referenced var names (both JS and Python styles).
 export function scanTextForEnvVars(text) {
@@ -28,35 +29,68 @@ export function parseEnvFile(text) {
     if (i < 1) continue;
     let v = t.slice(i + 1).trim();
     if (/^["'].*["']$/.test(v)) v = v.slice(1, -1);
-    out[t.slice(0, i)] = v;
+    const key = t
+      .slice(0, i)
+      .trim()
+      .replace(/^export\s+/, "");
+    if (/^[a-zA-Z_][a-zA-Z0-9_]*$/.test(key)) out[key] = v;
   }
   return out;
 }
 
-export function scanEnvVars(root, { maxFiles = 600 } = {}) {
-  let seen = 0;
-  const usage = new Map(); // name → count of references
-  (function walk(dir, depth) {
-    if (depth > 4 || seen >= maxFiles) return;
-    let entries; try { entries = readdirSync(dir, { withFileTypes: true }); } catch { return; }
-    for (const e of entries) {
-      if (seen >= maxFiles) return;
-      const p = join(dir, e.name);
-      if (e.isDirectory()) { if (!SKIP_DIRS.has(e.name)) walk(p, depth + 1); continue; }
-      if (!CODE_EXT.has(extname(e.name).toLowerCase())) continue;
-      let text; try { if (statSync(p).size > 300_000) continue; text = readFileSync(p, "utf8"); } catch { continue; }
-      seen++;
-      for (const v of scanTextForEnvVars(text)) usage.set(v, (usage.get(v) || 0) + 1);
-    }
-  })(root, 0);
-
-  const provided = {}; let envFileFound = null;
-  for (const f of [".env.local", ".env.production", ".env"]) {
-    const p = join(root, f);
-    if (!existsSync(p)) continue;
-    try { Object.assign(provided, parseEnvFile(readFileSync(p, "utf8"))); envFileFound ??= f; } catch {}
+const cached = new WeakMap();
+function envMatches(file) {
+  if (cached.has(file)) return cached.get(file);
+  const matches = [];
+  const aliases = [...file.text.matchAll(/\b([a-zA-Z_$][\w$]*)\s*=\s*process\.env\b(?![.\[])/g)].map((m) => m[1]);
+  file.text.split(/\r?\n/).forEach((line, index) => {
+    if (/^\s*(?:\/\/|#|\*)/.test(line)) return;
+    let source = line;
+    if (aliases.length)
+      source = line.replace(/\b([a-zA-Z_$][\w$]*)(?=\.|\[)/g, (id) => (aliases.includes(id) ? "process.env" : id));
+    const names = new Set(scanTextForEnvVars(source));
+    const destructure = /\{([^{}]+)\}\s*=\s*process\.env/.exec(source);
+    if (destructure)
+      for (const part of destructure[1].split(",")) {
+        const m = /^\s*([A-Z][A-Z0-9_]+)\b/.exec(part);
+        if (m) names.add(m[1]);
+      }
+    for (const name of names) matches.push({ name, path: file.path, line: index + 1, scope: file.scope });
+  });
+  cached.set(file, matches);
+  return matches;
+}
+export function scanEnvVars(root, options = {}) {
+  const files = (options.files || inventory(root, options).files).filter((f) =>
+    CODE_EXT.has(extname(f.path).toLowerCase()),
+  );
+  const references = files.flatMap(envMatches);
+  const usage = new Map();
+  for (const ref of references) {
+    if (ref.scope !== "runtime") continue;
+    if (!usage.has(ref.name)) usage.set(ref.name, []);
+    usage.get(ref.name).push(ref);
   }
-  const used = [...usage.entries()].map(([name, count]) => ({ name, count })).sort((a, b) => b.count - a.count);
-  const missing = used.filter((u) => !(u.name in provided)).map((u) => u.name);
-  return { used, provided: Object.keys(provided), envFileFound, missing, filesScanned: seen };
+  const envFiles = {};
+  for (const f of [".env.local", ".env.production", ".env"]) {
+    const path = join(root, f);
+    if (!regular(path)) continue;
+    try {
+      if (lstatSync(path).size > 1_000_000) continue;
+      envFiles[f] = Object.keys(parseEnvFile(readFileSync(path, "utf8"))).sort();
+    } catch {}
+  }
+  const provided = [...new Set(Object.values(envFiles).flat())];
+  const used = [...usage]
+    .map(([name, evidence]) => ({ name, count: evidence.length, evidence }))
+    .sort((a, b) => b.count - a.count);
+  return {
+    used,
+    provided,
+    envFiles,
+    envFileFound: Object.keys(envFiles)[0] || null,
+    missing: used.filter((u) => !provided.includes(u.name)).map((u) => u.name),
+    references,
+    filesScanned: files.length,
+  };
 }

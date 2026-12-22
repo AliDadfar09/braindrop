@@ -1,47 +1,72 @@
-# braindrop — build plan & agent brief
+# Braindrop 2.0 implementation checklist
 
-> This file is the handoff brief. Read it first, then execute.
+[Quick start](../README.md) · [Workflow diagrams](WORKFLOWS.md) · [Generated repository report](../PROJECT.md)
 
-## Vision
-A zero-dependency CLI that scans any repo and generates `PROJECT.md` for AI agents:
-architecture + conventions + lessons + an **AI-era legal risk report** (dep licenses, model/dataset provenance, trademark check on project name).
+This checklist records the features and verification work for 2.0. The release links below show merge and publication status.
 
-## v1 scope (target)
-1. Scanner: git signals, manifests, folder structure ✅ (v0.1 skeleton exists in src/index.js)
-2. License detection per dependency (npm registry metadata via fetch; PyPI later)
-3. Trademark sanity check for the repo's own name (GitHub search + USPTO TESS API)
-4. PROJECT.md generation from `templates/project-md.hbs`-style template (hand-rolled, no deps)
-5. Idempotent: re-running updates generated sections between markers
+## Reliability and coverage
 
-## Mission status
-- [x] #1 Name sanity check → docs/NAME-CHECK.md — verdict: KEEP (flag: USPTO 99308890 pending)
-- [x] #2 License detection → src/lib/{licenses,deps,npmfetch}.js + tests — dogfooded: ffmpeg-static caught as GPL-3.0-or-later
-- [x] #3 PROJECT.md generator → src/lib/{analyze,generator}.js — heuristic mining (languages, commit style, test framework), surgical marker merging, lessons preservation, --force adoption
-- [x] #4 Name clearance → src/lib/trademark.js + --check-name + auto-run on --write + --strict CI gate
+- [x] Resolve pinned and locked package versions before falling back to an explicitly labeled latest estimate.
+- [x] Keep multiple installed versions distinct. Record the source manifest, lockfile and lookup origin.
+- [x] Count failed lookups as unknown. Report scan exclusions, budgets and incomplete coverage.
+- [x] Apply `--strict` to direct and deep findings. Add `--fail-unknown` for incomplete audits.
+- [x] Keep JSON output parseable when risks appear and the process exits with status 1.
+- [x] Parse grouped license expressions and common conditional Python requirements.
+- [x] Scan local license and model-card text for possible usage conditions.
+- [x] Check exact public Hugging Face IDs on request and surface missing or ambiguous metadata.
+- [x] Repair `-w` and `--model` parsing. Add help, version and invalid-argument handling.
+- [x] Exclude generated reports and links. Keep runtime matches separate from tests, docs and examples.
+- [x] Preserve notes and lessons, reject damaged markers and guard against concurrent report edits.
 
-- [x] #5 Multi-ecosystem audit → manifests.js/pypi.js/crates.js: pyproject+requirements+Cargo parsing, PyPI classifier→PEP639 chain with AND-compounds, crates.io version-endpoint fallback
-- [x] #6 LLM narrative pass (--llm) → llm.js pure buildPrompt + Anthropic/OpenAI fetch; optional Analysis section (merge keeps block without fresh output); hints engine for language/manifest gaps
+Verified by [audit tests](../test/audit.test.js), [CLI regressions](../test/cli.test.js), [inventory tests](../test/inventory.test.js) and [model metadata tests](../test/modelcards.test.js).
 
-## Field reports (real-repo dogfooding)
-- openhop-mac — no git/manifests: honest thin output ✓ (gap noted: non-npm manifests unparsed)
-- ATS (88 commits, 36 deps) — found MIT-0 false positive, dual-license over-flagging, npm case-sensitivity miss → all fixed in v0.4.2
-- v1.1 dogfood on ATS `--deep`: 634 unique transitive packages licensed (✅603 🟡31 🔴0 — every flag is sharp's LGPL libvips platform binaries, a finding nobody sees below the declared-dep line); env cross-ref: 94 vars referenced in code, 93 missing from .env.local; models scan caught claude/gpt/deepseek/qwen refs incl. dated versions
-- v1.0 live test on ATS `--llm`: full pipeline verified end-to-end — discovery → prompt → API call. The repo's `.env.local` held a literal `ANTHROPIC_API_KEY=***` placeholder, so the provider rejected it gracefully → added looksLikePlaceholder guard + fall-through key resolution (73 tests)
-- v0.5 dogfood: numpy PEP-639 AND-compound flagged wrongly → compound classifier; crates.io license field moved to version entries → fallback fetcher; both repos now get hints (Python files, no manifests)
+## Repository intelligence
 
-## v2 ideas
-- Lessons section that agents append to (`<!-- LESSONS -->` marker block)
-- Model/dataset provenance detection (OLLAMA models dir refs, HF dataset URLs in code)
-- `--strict` mode → exit 1 on risky licenses / name collisions (CI integration)
-- Publish to npm as `braindrop`
+- [x] Discover nested manifests and group modules, routes, entry points and direct dependency counts by workspace.
+- [x] Read common npm, pnpm, Yarn, Python, uv, Poetry, Cargo and Go declarations and supported lockfiles.
+- [x] Identify package, Python, HTML, Go, Rust, Dockerfile and Compose signals where supported.
+- [x] Trace literal JavaScript, TypeScript and Python imports plus common Rust module and Go package relationships.
+- [x] Report exported names, unresolved local imports, framework and database imports, endpoint evidence and cycles.
+- [x] Generate an import diagram and a reverse change-impact report with candidate tests.
+- [x] Track file, declaration, lock version and risk changes against a local baseline.
+- [x] Detect stale reports on a fresh checkout. Reuse unchanged file and parser results in watch mode.
 
-## Rules for building this repo
-- **Zero runtime dependencies** if possible (Node ≥20 has fetch; use node:test for tests)
-- ES modules, plain JS first — no build step
-- Commit after every working increment
-- Name check before we grow more on "braindrop" (npm/GitHub/USPTO collision scan = mission #1)
+Verified by [architecture tests](../test/architecture.test.js) and [CLI tests](../test/cli.test.js).
 
-## File map
-- `src/index.js` — CLI entry + scanner skeleton (v0.1: signals report only)
-- `src/lib/` — future modules: gitinfo, deps, licenses, trademark, generator
-- `templates/` — PROJECT.md template sections
+## Local models and project knowledge
+
+- [x] Support LM Studio, Ollama, explicit OpenAI-compatible endpoints, OpenAI and Anthropic.
+- [x] Isolate provider credentials and preview a bounded, redacted summary.
+- [x] Offer offline scans and reuse cached exact package metadata.
+- [x] Store lessons and decisions with dates, sources and Git references where available.
+- [x] Queue Git fix subjects, agent suggestions and imported memories for review.
+- [x] Recover shared approved records from `PROJECT.md` on a fresh checkout.
+- [x] Import project-scoped AgentMemory JSON and export reviewable `memory_save` arguments.
+
+Verified by [provider tests](../test/providers.test.js), [agent pointer tests](../test/agents.test.js) and [knowledge tests](../test/knowledge.test.js).
+
+## Interfaces and documentation
+
+- [x] Add instruction pointers for Codex, Claude Code and Cursor without replacing existing instructions.
+- [x] Expose nine read tools over MCP stdio and an optional proposal tool.
+- [x] Serve a read-only dashboard with module navigation, impact, licenses, AI, environment, knowledge and change views.
+- [x] Add a GitHub overview diagram, five workflow diagrams and the generated example import graph.
+- [x] Configure CI for Node 20, 22 and 24 with offline audit, JSON and report-generation checks.
+
+Verified by [MCP tests](../test/mcp.test.js), [dashboard tests](../test/dashboard.test.js) and the [CI workflow](../.github/workflows/ci.yml).
+
+## Release checks
+
+- [x] Audit conflicting license declarations, stale locks, version mismatches and explicit workspace references with regression tests.
+- [x] Run the packaged CLI against LM Studio and Ollama. Confirm that generated analysis survives an offline refresh.
+- [x] Test an OpenAI-compatible HTTPS endpoint hosted in a separate container. The OpenAI and Anthropic vendor adapters have automated response tests only.
+- [x] Fetch exact versions from npm, PyPI and crates.io and verify a public model and dataset on Hugging Face.
+- [x] Exercise all six views in Chromium at 1440 × 960 and 390 × 844, including filters, module navigation and rescan.
+- [x] Import a project-scoped AgentMemory export and verify approval, duplicate handling and suppression of return exports. The MCP bridge used its fallback file for the test record. Live server synchronization is outside this file-based integration.
+- [x] Install the npm archive in a clean project and run an npm publication dry run.
+
+[Live inference and metadata results](https://github.com/AliDadfar09/braindrop/actions/runs/51053241494) · [Browser and Node checks](https://github.com/AliDadfar09/braindrop/actions/runs/51053869090) · [Merge status](https://github.com/AliDadfar09/braindrop/pull/1) · [npm versions](https://www.npmjs.com/package/braindrop?activeTab=versions)
+
+## Coverage limits
+
+Static extraction covers common syntax. Dynamic imports with computed names, custom aliases and framework-specific routing can produce gaps. Go dependencies currently have inventory coverage only. A successful metadata match describes a public repository declaration. It does not establish that a local checkpoint matches that revision.

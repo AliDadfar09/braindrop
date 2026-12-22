@@ -1,0 +1,109 @@
+name: Braindrop 2.0.0 release
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - .github/workflows/publish.yml
+  push:
+    branches: [main]
+    paths:
+      - .github/workflows/publish.yml
+
+permissions:
+  contents: read
+
+env:
+  ARCHIVE: braindrop-2.0.0.tgz
+  EXPECTED_INTEGRITY: 'sha512-QEIFwR8rSGRHmcJDoJBy5Mq+wn6+X67CNkeTDa/fx/52EFwONt2XnNrKULL8mgpGwcAOs7rsSgqDbRX8MY5wpQ=='
+
+jobs:
+  candidate:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Check the reviewed npm archive and current registry version
+        run: |
+          npm pack --ignore-scripts --json > "$RUNNER_TEMP/pack.json"
+          mkdir "$RUNNER_TEMP/unpacked"
+          tar -xzpf "$ARCHIVE" -C "$RUNNER_TEMP/unpacked"
+          # Compare all paths, permissions and bytes with the clean local install.
+          node - <<'NODE'
+          const { createHash } = require('node:crypto');
+          const { readdirSync, readFileSync, lstatSync } = require('node:fs');
+          const hash = data => createHash('sha256').update(data).digest('hex');
+          process.chdir(process.env.RUNNER_TEMP + '/unpacked/package');
+          const files = [];
+          for (const path of readdirSync('.', { recursive: true }).sort()) {
+            const info = lstatSync(path);
+            if (info.isDirectory()) continue;
+            if (!info.isFile()) throw Error('Unexpected file type ' + path);
+            files.push([path, info.mode & 0o777, hash(readFileSync(path))]);
+          }
+          const digest = hash(JSON.stringify(files));
+          console.log(files.length, 'files', digest);
+          if (files.length !== 35 || digest !== 'b3531c8e97e320a28c399e8fa61b05e75a88e0dc83aea524c74a4ea6a6a26baa') {
+            console.log(files);
+            throw Error('Archive contents differ from the reviewed package');
+          }
+          NODE
+          node -e 'const [p]=require(process.argv[1]); console.log(p.id,p.integrity); if(p.id!=="braindrop@2.0.0" || p.integrity!==process.env.EXPECTED_INTEGRITY) process.exit(1)' "$RUNNER_TEMP/pack.json"
+          test "$(npm view braindrop dist-tags.latest)" = 1.1.0
+          npm view braindrop versions --json > "$RUNNER_TEMP/versions.json"
+          node -e 'if(require(process.argv[1]).includes("2.0.0")) process.exit(1)' "$RUNNER_TEMP/versions.json"
+          npm publish "$ARCHIVE" --access public --tag latest --ignore-scripts --dry-run
+      - name: Save the verified archive
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-candidate
+          path: ${{ env.ARCHIVE }}
+          if-no-files-found: error
+          retention-days: 7
+
+  # One release only. Other PRs, branches and later pushes cannot publish.
+  publish:
+    needs: candidate
+    if: >-
+      github.event_name == 'push' &&
+      github.repository == 'AliDadfar09/braindrop' &&
+      github.ref == 'refs/heads/main' &&
+      github.event.before == '72dbbd27e380cb86e0004449a8fa14544c7777a5' &&
+      startsWith(github.event.head_commit.message, 'Release braindrop 2.0.0 (#1)')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          registry-url: https://registry.npmjs.org
+      - uses: actions/download-artifact@v4
+        with:
+          name: release-candidate
+      - name: Verify downloaded bytes before publishing
+        run: |
+          test "sha512-$(openssl dgst -sha512 -binary "$ARCHIVE" | openssl base64 -A)" = "$EXPECTED_INTEGRITY"
+          test "$(npm view braindrop dist-tags.latest)" = 1.1.0
+      - name: Publish the approved tarball
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+        run: npm publish "$ARCHIVE" --access public --tag latest --ignore-scripts
+      - name: Verify published integrity and latest tag
+        run: |
+          for i in {1..12}; do
+            if test "$(npm view braindrop@2.0.0 dist.integrity)" = "$EXPECTED_INTEGRITY" &&
+               test "$(npm view braindrop dist-tags.latest)" = 2.0.0; then
+              echo "Published braindrop@2.0.0 and verified its integrity"
+              exit 0
+            fi
+            sleep 5
+          done
+          exit 1

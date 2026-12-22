@@ -1,8 +1,3 @@
-// braindrop · license knowledge + risk classification. Zero deps, pure functions.
-// v1 classifies SPDX ids from registries; flagAIera() scans full license TEXT
-// (v2 model/dataset scanning will feed it real texts — that's where the
-// Mistral-style revenue caps and Qwen/Llama MaaS clauses live).
-
 const SAFE = new Set([
   "mit", "apache-2.0", "isc", "bsd-2-clause", "bsd-3-clause", "unlicense", "0bsd",
   "cc0-1.0", "mit-0", "blueoak-1.0.0", "python-2.0", "wtfpl", "zlib", "artistic-2.0", "ms-pl",
@@ -14,8 +9,8 @@ export function normalizeLicenseField(field) {
   if (field == null) return null;
   if (typeof field === "object") {
     // legacy npm shape: { type: "ISC", url: ... }
-    const t = typeof field.type === "string" ? field.type.trim() : "";
-    return t ? { id: t, text: "" } : null;
+    const t = String(field.type || field.id || "").trim();
+    return t ? { id: t, text: typeof field.text === "string" ? field.text : "" } : null;
   }
   const s = String(field).trim();
   return s ? { id: s, text: "" } : null;
@@ -26,24 +21,24 @@ export function flagAIera(text) {
   if (!text) return [];
   const flags = [];
   if (/(revenue|US?\$\s?[\d,.]+\s?(million|m\b))/i.test(text))
-    flags.push({ code: "REVENUE_THRESHOLD", note: "no rights above a revenue threshold — Mistral-style Modified MIT trap" });
+    flags.push({ code: "REVENUE_THRESHOLD", note: "potential revenue condition. Review the license text" });
   if (/model[-\s]as[-\s]a[-\s]service|\bMaaS\b/i.test(text))
-    flags.push({ code: "MAAS_CLAUSE", note: "third-party inference/fine-tuning access needs a separate commercial license" });
+    flags.push({ code: "MAAS_CLAUSE", note: "review model service conditions in the license text" });
   if (/(commons\s+clause|non-?commercial)/i.test(text))
-    flags.push({ code: "COMMERCIAL_RESTRICTION", note: "restricts selling the software itself — check wording" });
+    flags.push({ code: "COMMERCIAL_RESTRICTION", note: "review commercial usage conditions" });
   if (/acceptable[-\s]use[-\s]policy/i.test(text))
-    flags.push({ code: "AUP", note: "incorporates an acceptable/prohibited use policy — read it" });
+    flags.push({ code: "AUP", note: "review the referenced acceptable use policy" });
   return flags;
 }
 
 function classifySingle(id) {
   const key = id.toLowerCase();
   if (/^agpl/.test(key))
-    return { level: "risk", label: "strong copyleft + network clause", flags: [{ code: "COPYLEFT_STRONG", note: "serving it over a network must offer source — the AGPL trap" }] };
+    return { level: "risk", label: "strong copyleft + network clause", flags: [{ code: "COPYLEFT_STRONG", note: "check network use conditions" }] };
   if (/^(l?gpl)\b/.test(key) || /^gnu\s+gpl/i.test(key)) {
     return key.startsWith("lgpl")
-      ? { level: "watch", label: "weak copyleft (library linking)", flags: [{ code: "WEAK_COPYLEFT", note: "fine for most uses; modifications to the library itself stay open" }] }
-      : { level: "risk", label: "strong copyleft", flags: [{ code: "COPYLEFT", note: "matters when you distribute or link — fine if nothing ships it" }] };
+      ? { level: "watch", label: "weak copyleft (library linking)", flags: [{ code: "WEAK_COPYLEFT", note: "review modification and linking conditions" }] }
+      : { level: "risk", label: "strong copyleft", flags: [{ code: "COPYLEFT", note: "review distribution and linking conditions" }] };
   }
   if (/commons\s+clause/i.test(key))
     return { level: "risk", label: "commercial restriction addendum", flags: [{ code: "COMMERCIAL_RESTRICTION", note: "no-sell clause on top of the base license" }] };
@@ -54,45 +49,64 @@ function classifySingle(id) {
   return { level: "watch", label: "custom / unrecognized license", flags: [{ code: "CUSTOM_LICENSE", note: "not a standard SPDX id — read the actual license" }] };
 }
 
-// One branch of an expression: handles "A AND B" compounds (comply with ALL parts → worst wins;
-// all-permissive stays clean) before delegating to single-id classification.
-function classifyBranch(id) {
-  if (/\s+AND\s+/i.test(id)) {
-    const subs = id.split(/\s+AND\s+/i).map((x) => classifySingle(x.trim()));
-    const worst = subs.reduce((a, b) => (LEVEL_RANK[b.level] > LEVEL_RANK[a.level] ? b : a), subs[0]);
-    if (worst.level === "ok") return { level: "ok", label: `compound expression — all parts permissive (${subs.map((x) => x.label).join(" + ")})`, flags: [] };
-    return { level: worst.level, label: `compound expression incl. ${worst.label.toLowerCase()}`, flags: [...worst.flags] };
+// Parse nested expressions with AND binding more tightly than OR. Retain the
+// conservative policy for dual licenses without a recognized permissive option.
+function expression(id) {
+  const tokens = id.replace(/[()]/g, " $& ").trim().split(/\s+/);
+  if (tokens.length > 512) return null;
+  let i = 0;
+  const take = (s) => tokens[i]?.toUpperCase() === s && ++i;
+  function atom() {
+    if (take("(")) {
+      const child = or();
+      return take(")") ? child : null;
+    }
+    const start = i;
+    while (i < tokens.length && !/^(?:AND|OR|[()])$/i.test(tokens[i])) i++;
+    if (i === start) return null;
+    const part = tokens.slice(start, i).join(" ");
+    if (/\sWITH\s/i.test(part)) return { level: "watch", label: "license with exception",
+      flags: [{ code: "LICENSE_EXCEPTION", note: "review the named exception" }] };
+    return classifySingle(part);
   }
-  return classifySingle(id);
+  function group(next, operator) {
+    const values = [next()];
+    while (take(operator)) values.push(next());
+    if (values.includes(null)) return null;
+    if (values.length === 1) return values[0];
+    if (operator === "OR" && values.some(v => v.level === "ok")) {
+      return { level: "ok", label: "dual-licensed with a permissive option",
+        flags: [{ code: "DUAL_LICENSE", note: "review the available alternatives and document your selection" }] };
+    }
+    const worst = values.reduce((a, b) => LEVEL_RANK[a.level] >= LEVEL_RANK[b.level] ? a : b);
+    const label = operator === "OR" ? "dual-licensed" : "compound expression";
+    return { level: worst.level, label: label + " (" + worst.label + ")", flags: values.flatMap(v => v.flags) };
+  }
+  function and() { return group(atom, "AND"); }
+  function or() { return group(and, "OR"); }
+  const result = or();
+  return i === tokens.length ? result : null;
 }
 
-export function classifyLicense(field) {
+export function classifyLicense(field, licenseText = "") {
   const norm = normalizeLicenseField(field);
-  if (!norm)
-    return { id: null, level: "watch", label: "no license declared", flags: [{ code: "NO_LICENSE", note: "no license field — technically all rights reserved; common in npm, check the repo" }] };
-
-  // dual licenses: "(MIT OR CC0-1.0)", "MIT OR Apache-2.0"
-  const parts = norm.id.split(/\s+OR\s+/i).map((s) => s.replace(/[()]/g, "").trim()).filter(Boolean);
-  if (parts.length > 1) {
-    const subs = parts.map(classifyBranch);
-    // dual-licensed = the licensee picks which grant to follow; if ANY option is permissive, pick it.
-    const permissive = subs.filter((x) => x.level === "ok");
-    if (permissive.length)
-      return { id: norm.id, level: "ok", label: `dual-licensed (${parts.join(" OR ")}) — pick the permissive side`,
-               flags: [{ code: "DUAL_LICENSE", note: `comply with either grant; ${permissive.map((x) => x.label).join(", ")} carries no obligations beyond notice` }] };
-    const worst = subs.reduce((a, b) => (LEVEL_RANK[b.level] > LEVEL_RANK[a.level] ? b : a), subs[0]);
-    return { id: norm.id, level: worst.level, label: `dual-licensed (${parts.join(" OR ")})`, flags: [...worst.flags] };
+  const id = norm?.id || null;
+  const result = !id
+    ? { level: "watch", label: "no license declared", flags: [{ code: "NO_LICENSE", note: "review the package license" }] }
+    : expression(id) || { level: "watch", label: "invalid or unsupported license expression",
+      flags: [{ code: "INVALID_LICENSE", note: "review the original license expression" }] };
+  const extra = flagAIera(licenseText || norm?.text || id);
+  if (extra.length && result.level === "ok") {
+    result.level = "watch";
+    result.label = "review license conditions";
   }
-
-  const single = classifyBranch(norm.id);
-  const textFlags = flagAIera(norm.text || "");
-  return { id: norm.id, ...single, flags: [...single.flags, ...textFlags] };
+  return { id, ...result, flags: [...new Map([...result.flags, ...extra].map(f => [f.code, f])).values()] };
 }
 
 export function summarize(results) {
-  const counts = { ok: 0, watch: 0, risk: 0 };
-  for (const r of results) counts[r.level] = (counts[r.level] || 0) + 1;
+  const counts = { ok: 0, watch: 0, risk: 0, unknown: 0 };
+  for (const r of results) counts[r.level]++;
   return counts;
 }
 
-export const ICONS = { ok: "✅", watch: "🟡", risk: "🔴" };
+export const ICONS = { ok: "✅", watch: "🟡", risk: "🔴", unknown: "❓" };

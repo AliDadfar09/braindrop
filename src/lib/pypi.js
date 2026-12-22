@@ -1,5 +1,6 @@
-// braindrop · PyPI license resolution. Classifiers first (they're curated), then the new
-// PEP 639 `license_expression` field, then short free-text / keyword scan of boilerplate. Zero deps.
+import { registryError } from "./npmfetch.js";
+// braindrop · PyPI license resolution. Prefer the explicit
+// PEP 639 `license_expression` field, classifiers, then short free-text / keyword scan of boilerplate. Zero deps.
 
 const CLASSIFIER_RULES = [ // order matters: AGPL before GPL, Lesser before GPL
   [/gnu affero|affero gnu/i, "AGPL"],
@@ -23,6 +24,8 @@ const TEXT_RULES = [
 ];
 
 export function extractPypiLicense(info = {}) {
+  const expr = typeof info.license_expression === "string" ? info.license_expression.trim() : "";
+  if (expr && expr.length <= 2048 && /^[A-Za-z0-9 .+()-]+$/.test(expr)) return expr; // PEP 639 SPDX expression — pass through verbatim
   const cls = (info.classifiers || []).find((c) => /^license\s*::/i.test(c));
   if (cls) {
     for (const [re, base] of CLASSIFIER_RULES) {
@@ -33,8 +36,6 @@ export function extractPypiLicense(info = {}) {
       return base;
     }
   }
-  const expr = typeof info.license_expression === "string" ? info.license_expression.trim() : "";
-  if (expr && expr.length <= 60 && /^[A-Za-z0-9 .+()-]+$/.test(expr)) return expr; // PEP 639 SPDX expression — pass through verbatim
   const lic = typeof info.license === "string" ? info.license.trim() : "";
   if (lic) {
     if (!lic.includes("\n") && lic.length <= 40) return lic;               // short id-ish free text ("MIT", "BSD License")
@@ -45,16 +46,13 @@ export function extractPypiLicense(info = {}) {
   return null;
 }
 
-export async function fetchPyPi(name) {
-  const url = `https://pypi.org/pypi/${encodeURIComponent(String(name).toLowerCase().replace(/_+/g, "-"))}/json`;
-  try {
-    const r = await fetch(url, { headers: { accept: "application/json" }, signal: AbortSignal.timeout(25000) });
-    if (r.status === 404) return { name, status: "notfound" };
-    if (!r.ok) return { name, status: "error", httpStatus: r.status };
-    const info = (await r.json()).info || {};
-    return { name, status: "ok", version: info.version ?? null, licenseRaw: extractPypiLicense(info) };
-  } catch (err) {
-    return { name, status: "error", error: err.name === "TimeoutError" ? "timeout" : String(err.message || err).slice(0, 80) };
-  }
+export async function fetchPyPi(name, version, fetchImpl = fetch) {
+  const normalized = name.toLowerCase().replace(/[-_.]+/g, "-");
+  const suffix = version ? "/" + encodeURIComponent(version) : "";
+  const r = await fetchImpl(`https://pypi.org/pypi/${encodeURIComponent(normalized)}${suffix}/json`,
+    { headers: { accept: "application/json" }, signal: AbortSignal.timeout(25000) });
+  if (!r.ok) return registryError(r.status);
+  const info = (await r.json()).info || {};
+  if (!info.version || (version && version !== info.version)) return { status: "unresolved" };
+  return { status: "ok", name, version: info.version, licenseRaw: extractPypiLicense(info), licenseText: info.license };
 }
-
