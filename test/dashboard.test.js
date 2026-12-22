@@ -27,6 +27,7 @@ function sample() {
 function request(handler, url, { method = "GET", host = "127.0.0.1:4173", ...headers } = {}) {
   const result = {};
   const res = {
+    setHeader(name, value) { result[name] = value; },
     writeHead(status, h) { result.status = status; result.headers = h; },
     end(body) { result.text = body?.toString(); },
   };
@@ -208,4 +209,56 @@ test("expanding license reviews retains all audited versions and hides raw flags
   assert.equal(data.locked.length, 1);
   assert.deepEqual(data.locked[0].variants, ["demo", "demo-linux"]);
   assert.equal(data.locked[0].flags, undefined);
+});
+
+test("folder selection requires an explicit same-origin action, deduplicates and accepts no client path", async () => {
+  const headers = { method: "POST", origin: "http://127.0.0.1:4173", "x-braindrop": "choose-folder" };
+  let calls = 0, pick;
+  const projects = [{ name: "primary", root: "/private/demo", scan: sample }];
+  const handler = dashboardHandler(sample, { projects, chooseFolder: () => {
+    calls++;
+    return new Promise(done => { pick = done; });
+  } });
+  const choose = (options = {}) => request(handler, "/api/folder", { ...headers, ...options });
+  assert.equal((await choose({ origin: undefined })).status, 403);
+  assert.equal((await choose({ "x-braindrop": "" })).status, 403);
+  assert.equal((await choose({ "content-length": "5" })).status, 403);
+  assert.equal((await request(handler, "/api/folder?path=/tmp", headers)).status, 405);
+  assert.equal(calls, 0);
+  const cancel = choose();
+  assert.equal((await choose()).status, 409);
+  pick(null);
+  assert.equal((await cancel).status, 204);
+  const next = { name: "new", root: "/private/new", scan: sample };
+  for (let i = 0; i < 2; i++) {
+    const selected = choose();
+    pick(next);
+    assert.deepEqual(JSON.parse((await selected).text), { repo: 1 });
+  }
+  const response = await request(handler, "/api/report?repo=1");
+  assert.deepEqual(JSON.parse(response.text).projects, ["primary", "new"]);
+  assert.doesNotMatch(response.text, /\/private/);
+});
+
+test("repositories isolate simultaneous scans, explanations and standalone downloads", async () => {
+  const projects = ["first", "second"].map(name => ({
+    name, scan: () => ({ ...sample(), target: { name }, knowledge: [{ kind: "lesson", content: "project-notes" }] }),
+  }));
+  const handler = dashboardHandler(null, { projects, explain: async r => ({ ok: true, text: r.target.name }) });
+  assert.equal((await request(handler, "/api/export")).status, 409);
+  for (const q of ["?repo=2", "?repo=0&repo=1", "?repo=../", "?repo=00", "?path=.", "?repo=/private"])
+    assert.equal((await request(handler, "/api/report" + q)).status, 404);
+  const both = await Promise.all([request(handler, "/api/report"), request(handler, "/api/report?repo=1")]);
+  assert.deepEqual(both.map(r => JSON.parse(r.text).target.name), ["first", "second"]);
+  const headers = { method: "POST", origin: "http://127.0.0.1:4173", "x-braindrop": "explain" };
+  const generated = await request(handler, "/api/explain?repo=1&file=db.js", headers);
+  assert.equal(JSON.parse(generated.text).text, "second");
+  const result = await request(handler, "/api/export?repo=1");
+  assert.match(result["Content-Disposition"], /attachment.*braindrop-second\.html/);
+  assert.match(result.text, /braindrop:offline-report/);
+  assert.doesNotMatch(result.text, /project-notes/);
+  const data = JSON.parse(result.text.match(/id="snapshot">([^<]+)<\/script>/)[1]);
+  assert.equal(data.target.name, "second");
+  assert.ok(!JSON.stringify(data).includes("first"));
+  assert.equal(data.canExplain, false);
 });

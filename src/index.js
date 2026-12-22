@@ -2,7 +2,7 @@
 import { execFileSync } from "node:child_process";
 import { redactSecrets } from "./lib/llm.js";
 import { parseArgs } from "node:util";
-import { realpathSync, statSync } from "node:fs";
+import { realpathSync, statSync, writeFileSync } from "node:fs";
 import { resolve, relative, basename, sep } from "node:path";
 import { setTimeout as wait } from "node:timers/promises";
 import { createScanner, version } from "./lib/project.js";
@@ -18,13 +18,15 @@ import {
   importAgentMemory,
   exportAgentMemory,
 } from "./lib/knowledge.js";
-import { readOrdinary } from "./lib/state.js";
+import { checkoutGithub, isRemote } from "./lib/github.js";
+import { atomicWrite, readOrdinary } from "./lib/state.js";
 
 const HELP = `Braindrop ${version} · repository context and dependency reports
 
 Usage
-  braindrop [scan] [dir] [options]       Inspect the current project or a directory
-  braindrop explain [dir] [--file path]  Explain the architecture with local LM Studio
+  braindrop [scan] [dir|GitHub URL]      Inspect local code or a public GitHub repo
+  braindrop export [dir|GitHub URL]      Save a standalone interactive HTML report
+  braindrop explain [dir] [--file path]  Describe architecture locally. Add --llm for LM Studio
   braindrop impact <file> [dir]          Find dependent modules, routes and tests
   braindrop workspaces [dir]             Summarize each service and package
   braindrop diff [dir]                   Compare with the last local write
@@ -38,12 +40,12 @@ Usage
   braindrop memory import file [dir] --project ID
   braindrop memory export [dir] --project ID
   braindrop mcp [dir] [--allow-record]   Start a local stdio server
-  braindrop serve [dir] [--port 4173]    Open a read-only loopback dashboard
+  braindrop serve [dir ...] [--port N]   Switch between up to eight repositories
   braindrop --check-name [name]          Check public names and domain records
 
 Options
   -w, --write          Refresh PROJECT.md and save a local snapshot
-  --force              Preserve an existing unmanaged report as Notes
+  --output FILE.html   Export path (default braindrop-report.html in the current directory)\n  --force              Adopt unmanaged PROJECT.md or replace an existing HTML export
   --json               Emit machine-readable output
   --deep               Audit resolved lockfile versions, including transitive packages
   --verify-models      Check declared licenses of explicit Hugging Face IDs
@@ -51,7 +53,7 @@ Options
   --fail-unknown       Also exit 1 for an incomplete audit or truncated scan
   --offline            Skip external APIs. Explicit local model requests are allowed
   --no-trademark       Skip automatic name lookups on write
-  --llm                Add a narrative with --write or enable LM Studio in serve
+  --llm                Add a narrative with --write or enable LM Studio in explain or serve
   --file PATH          Focus explain on a project-relative module
   --provider NAME      openai | anthropic | lmstudio | ollama | custom
   --model ID           Select a model
@@ -77,7 +79,7 @@ function parse(args) {
     "allow-record",
     "check-name",
   ];
-  const strings = ["provider", "model", "base-url", "agent", "project", "kind", "port", "interval", "file"];
+  const strings = ["provider", "model", "base-url", "agent", "project", "kind", "port", "interval", "file", "output"];
   const options = Object.fromEntries([
     ...flags.map((k) => [k, { type: "boolean" }]),
     ...strings.map((k) => [k, { type: "string" }]),
@@ -89,8 +91,10 @@ function parse(args) {
   });
   return parseArgs({ args, options, allowPositionals: true });
 }
-const print = (value) =>
-  process.stdout.write((typeof value === "string" ? value : JSON.stringify(value, null, 2)) + "\n");
+const print = (value) => {
+  const text = typeof value === "string" ? value.replace(/[\x00-\x08\x0b-\x1f\x7f-\x9f]/g, "") : JSON.stringify(value, null, 2);
+  process.stdout.write(text + "\n");
+};
 function number(value, min, max) {
   const n = Number(value);
   if (!Number.isInteger(n) || n < min || n > max) throw Error("Expected a number between " + min + " and " + max);
@@ -112,6 +116,15 @@ function summary(report) {
       " resolved imports · " +
       architecture.cycles.length +
       " cycles",
+    report.health.score === null ? "Health        No supported runtime modules to score." :
+      "Health        " + report.health.score + "/100" + (report.health.partial ? " · partial coverage" : "") +
+      report.health.rules.filter(r => r.points).map(r => " · " + r.label + " −" + r.points).join(""),
+    "Code review   " + report.complexity.findings.length + " size or complexity findings · " +
+      report.unused.files.length + " possibly unused files · " + report.unused.exports.length + " possibly unused exports",
+    ...report.complexity.findings.slice(0, 3).map(f => "  " + f.path + ":" + f.line + " · " +
+      (f.kind === "file" ? f.score + " lines" : f.name + " · estimated complexity " + f.score)),
+    ...[...report.unused.files, ...report.unused.exports].slice(0, 3).map(f => "  Review " + f.path +
+      (f.name ? ":" + f.line + " · " + f.name : "") + " · " + f.reason),
     ...coverage.warnings,
     ...report.hints,
     "Entry points  " + ([...new Set(architecture.entrypoints.map((e) => e.path))].join(", ") || "none identified"),
@@ -188,6 +201,7 @@ async function main() {
   }
   const commands = [
     "scan",
+    "export",
     "diff",
     "check",
     "watch",
@@ -203,8 +217,14 @@ async function main() {
   const cmd = commands.includes(args[0]) ? args.shift() : "scan";
   const action = ["lesson", "memory"].includes(cmd) ? args.shift() : null;
   const arg = cmd === "impact" || ["add", "approve", "reject", "import"].includes(action) ? args.shift() : null;
-  const root = realpathSync(resolve(args.shift() || "."));
-  if (args.length || !statSync(root).isDirectory()) throw Error("Expected one project directory. See --help.");
+  if (args.length > (cmd === "serve" ? 8 : 1)) throw Error("Expected one directory or up to eight with serve.");
+  if (v.output !== undefined && (cmd !== "export" || !/\.html$/i.test(v.output)))
+    throw Error("Use export --output with an HTML filename ending in .html.");
+  const inputs = args.length ? args : ["."];
+  const remote = inputs.some(isRemote);
+  if (remote && v.offline) throw Error("A GitHub URL needs network access. Use a local directory with --offline.");
+  if (remote && (v.write || !["scan", "impact", "explain", "workspaces", "serve", "export"].includes(cmd)))
+    throw Error("Remote checkouts are temporary. Use a read-only scan or export, or clone locally to write.");
   const preview = v["preview-prompt"];
   if (v.file !== undefined && cmd !== "explain") throw Error("Use --file with explain.");
   if ((cmd === "explain" || (cmd === "serve" && v.llm)) && v.provider && v.provider !== "lmstudio")
@@ -212,6 +232,39 @@ async function main() {
   if ((v.write && cmd !== "scan") || (preview && (v.write || !["scan", "explain"].includes(cmd))) ||
       (v.llm && !(v.write || preview || cmd === "serve" || cmd === "explain")))
     throw Error("Use --write [--llm] with scan, or --preview-prompt on its own.");
+  if (remote && preview) throw Error("Prompt previews require a local directory.");
+  const checkouts = [];
+  const cleanup = () => { for (const checkout of checkouts) checkout.cleanup(); };
+  if (remote) {
+    for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"])
+      process.once(signal, () => process.exit(0)); // checkoutGithub registers synchronous exit cleanup.
+  }
+  let serving = false;
+  try {
+    const targets = [];
+    for (const input of inputs) {
+      if (isRemote(input)) {
+        const checkout = await checkoutGithub(input);
+        checkouts.push(checkout);
+        targets.push(checkout);
+      } else {
+        const root = realpathSync(resolve(input));
+        if (!statSync(root).isDirectory()) throw Error("Expected a project directory. See --help.");
+        targets.push({ root, name: basename(root) || root });
+      }
+    }
+    const server = await execute({ v, cmd, action, arg, preview, targets });
+    if (cmd === "serve") {
+      server.once("close", cleanup);
+      serving = true;
+    }
+  } finally {
+    if (!serving) cleanup();
+  }
+}
+
+async function execute({ v, cmd, action, arg, preview, targets }) {
+  const { root, url } = targets[0];
   if (cmd === "init") return print(initAgents(root, v.agent));
   if (cmd === "lesson") {
     if (action === "list" || action === "pending")
@@ -251,7 +304,7 @@ async function main() {
     throw Error("Use memory import <file> or export with --project.");
   }
   const scan = createScanner(root, {
-    offline: v.offline || preview || cmd !== "scan",
+    offline: Boolean(url) || v.offline || preview || cmd !== "scan",
     skipName: v["no-trademark"],
     write: v.write || cmd === "watch",
     watch: cmd === "watch",
@@ -271,11 +324,28 @@ async function main() {
   const explain = (report, file) => explainArchitecture(report, { file, model: v.model, baseUrl: v["base-url"] });
   if (cmd === "serve") {
     const { serveDashboard, githubSourceBase } = await import("./lib/dashboard.js");
-    const server = await serveDashboard({
-      port: number(v.port ?? 4173, 0, 65535), scan,
-      sourceBase: () => githubSourceBase(root), explain: v.llm ? explain : undefined,
+    const { chooseFolder } = await import("./lib/picker.js");
+    const project = ({ root, name, url }) => ({
+      root, name: url ? url.slice("https://github.com/".length) : name,
+      sourceBase: () => githubSourceBase(root),
+      scan: async () => {
+        if (realpathSync(root) !== root) throw Error("Project path changed. Reopen the directory.");
+        return createScanner(root, { offline: true, deep: v.deep })();
+      },
     });
-    return print("http://127.0.0.1:" + server.address().port);
+    const projects = [...new Map(targets.map(t => [t.root, project(t)])).values()];
+    const server = await serveDashboard({
+      port: number(v.port ?? 4173, 0, 65535), projects, explain: v.llm ? explain : undefined,
+      chooseFolder: async () => {
+        const path = await chooseFolder();
+        if (!path) return null;
+        const root = realpathSync(path);
+        if (!statSync(root).isDirectory()) throw Error("Choose a directory.");
+        return project({ root, name: basename(root) || "Project" });
+      },
+    });
+    print("http://127.0.0.1:" + server.address().port);
+    return server;
   }
   if (cmd === "watch") {
     const interval = number(v.interval ?? 2000, 250, 3600000);
@@ -289,16 +359,40 @@ async function main() {
     }
   }
   const report = await scan();
+  if (url) {
+    report.target = { name: targets[0].name, url };
+    report.hints.push("Temporary GitHub checkout. History covers the latest commit only.");
+  }
   if (
     (v.strict && report.risks.length) ||
     (v["fail-unknown"] && (!report.auditCoverage.complete || report.coverage.truncated))
   )
     process.exitCode = 1;
+  if (cmd === "export") {
+    const { exportHtml, githubSourceBase } = await import("./lib/dashboard.js");
+    const output = resolve(v.output || "braindrop-report.html");
+    const html = exportHtml(report, () => githubSourceBase(root));
+    if (v.force) atomicWrite(output, html);
+    else {
+      try { writeFileSync(output, html, { flag: "wx", mode: 0o600 }); }
+      catch (e) {
+        if (e.code === "EEXIST") throw Error("HTML export exists. Choose another --output or use --force.");
+        throw e;
+      }
+    }
+    return print(v.json ? { output, name: report.target.name, health: report.health.score } : "Saved " + output);
+  }
   if (cmd === "explain") {
     const file = v.file === undefined ? undefined : relative(root, resolve(root, v.file)).split(sep).join("/");
     if (preview) {
       const prompt = buildArchitecturePrompt(report, file);
       return print(v.json ? { prompt } : prompt);
+    }
+    if (!(v.llm || v.model || v.provider || v["base-url"])) {
+      const text = file === undefined ? report.guide.overview.join("\n\n") :
+        report.guide.modules.find(m => m.path === file)?.text;
+      if (!text) throw Error("Choose a module included in the scan with --file.");
+      return print(v.json ? { ok: true, provider: "static", file, text } : text);
     }
     const result = await explain(report, file);
     if (!result.ok) process.exitCode = 1;

@@ -3,6 +3,9 @@ import { existsSync, readFileSync } from "node:fs";
 import { join, posix } from "node:path";
 import { inventory } from "./inventory.js";
 import { collectSignals, gitFacts, mineConventions } from "./analyze.js";
+import { describeArchitecture, assessHealth } from "./insights.js";
+import { analyzeComplexity } from "./complexity.js";
+import { analyzeUnused } from "./unused.js";
 import { buildArchitecture } from "./architecture.js";
 import { auditProject } from "./audit.js";
 import { fingerprintStack } from "./stack.js";
@@ -123,6 +126,10 @@ export function createScanner(root, options = {}) {
       knowledge: listKnowledge(root),
       generatedAt: new Date().toISOString(),
     };
+    data.guide = describeArchitecture(architecture, tree.coverage, signals.description);
+    data.complexity = analyzeComplexity(tree.files, architecture);
+    data.unused = analyzeUnused(tree.files, architecture);
+    data.health = assessHealth(data);
     const path = join(root, "PROJECT.md");
     const existing = readOrdinary(path);
     const current = snapshot(tree.files, data);
@@ -146,6 +153,10 @@ export function createScanner(root, options = {}) {
       coverage: tree.coverage,
       architecture,
       workspaces: data.workspaces,
+      guide: data.guide,
+      complexity: data.complexity,
+      unused: data.unused,
+      health: data.health,
       envInfo: { ...envInfo, used: envInfo.used.map((u) => u.name) },
       modelRefs,
       deps: audit.deps,

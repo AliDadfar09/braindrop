@@ -79,7 +79,35 @@ function readCompose(file, graph) {
   }
 }
 
-function registerProject(file, graph, nodes, packages, goModules) {
+const localPath = value => typeof value === "string" && value.trim() && !path.isAbsolute(value) &&
+  !/[\\:*?\x00-\x1f]/.test(value) && !value.split("/").includes("..");
+
+// Only an explicit, local TypeScript output layout justifies reversing a build
+// path. Never load inherited configs, run a compiler or read outside this scan.
+function outputLayout(config) {
+  if (!config) return;
+  let options;
+  try { options = JSON.parse(config.text)?.compilerOptions; } catch { return; }
+  if (!localPath(options?.rootDir) || !localPath(options.outDir) ||
+      options.noEmit || options.emitDeclarationOnly || options.outFile) return;
+  const dir = path.dirname(config.path);
+  return { config: config.path, root: path.join(dir, options.rootDir),
+    prefix: path.join(dir, options.outDir, "/"), preserve: options.jsx === "preserve" };
+}
+
+function sourceOfOutput(target, layout, nodes) {
+  const relative = target.slice(layout.prefix.length);
+  const source = path.join(layout.root, relative);
+  if (nodes.has(source)) return;
+  const ext = path.extname(source);
+  if (ext === ".jsx" && !layout.preserve) return;
+  const suffixes = ext === ".js" ? (layout.preserve ? [".ts"] : [".ts", ".tsx"]) :
+    ext === ".mjs" ? [".mts"] : ext === ".cjs" ? [".cts"] : [".tsx"];
+  const candidates = suffixes.map(suffix => source.slice(0, -ext.length) + suffix).filter(p => nodes.has(p));
+  if (candidates.length === 1 && nodes.get(candidates[0]).scope === "runtime") return candidates[0];
+}
+
+function registerProject(file, graph, nodes, packages, goModules, configs) {
   const source = file.path, dir = path.dirname(source), base = path.basename(source);
   if (/\.html$/i.test(base)) {
     const clean = file.text.replace(/<!--[\s\S]*?-->/g, comment => comment.replace(/[^\n]/g, " "));
@@ -105,11 +133,18 @@ function registerProject(file, graph, nodes, packages, goModules) {
     if (!pkg || typeof pkg !== "object") return;
     const name = typeof pkg.name === "string" ? pkg.name : null;
     if (name) service(name, "npm package", lineFor('"name"'));
+    const layout = outputLayout(configs.get(dir));
     const target = (kind, value) => {
-      if (typeof value !== "string" || !value || path.isAbsolute(value)) return;
-      const filePath = findJs(path.join(dir, value), nodes);
+      if (!localPath(value)) return;
+      const output = path.join(dir, value);
+      const mapped = layout && ["main", "module", "bin", "exports"].includes(kind) &&
+        output.startsWith(layout.prefix) && /\.(?:[cm]?js|jsx)$/.test(output) && !nodes.has(output);
+      const filePath = mapped ? sourceOfOutput(output, layout, nodes) : findJs(output, nodes);
+      if (!filePath) return;
       const key = lines.findIndex(l => l.includes('"' + kind + '"') && l.includes(value));
-      if (filePath) graph.entrypoints.push({ path: filePath, source, kind, line: key < 0 ? lineFor(value) : key + 1 });
+      const entry = { path: filePath, source, kind, line: key < 0 ? lineFor(value) : key + 1 };
+      if (mapped) entry.inferredFrom = layout.config;
+      graph.entrypoints.push(entry);
       return filePath;
     };
     const declared = pkg.exports?.["."] ?? pkg.exports;
@@ -210,9 +245,11 @@ export function buildArchitecture(root, files) {
       goSources.get(dir).push(file);
     }
   }
+  const configs = new Map(included.filter(f => path.basename(f.path) === "tsconfig.json" && f.scope !== "test")
+    .map(f => [path.dirname(f.path), f]));
   for (const file of included) {
     if ((!nodes.has(file.path) || file.path.endsWith(".json")) && file.scope !== "test" && !file.path.endsWith(".lock"))
-      registerProject(file, graph, nodes, projects, goModules);
+      registerProject(file, graph, nodes, projects, goModules, configs);
   }
   // JSON is data. Keep it available for resolution, never analyze it as code, and
   // only publish nodes named by an import or an explicit package entry point.
@@ -346,7 +383,8 @@ export function renderArchitecture(graph) {
     parts.push("**" + title + "**\n\n" + rows.join("\n"));
   };
   const at = e => code(e.path + ":" + e.line);
-  list("Entry points", graph.entrypoints, e => code(e.path) + " · " + e.kind + " in " + code(e.source + ":" + e.line));
+  list("Entry points", graph.entrypoints, e => code(e.path) + " · " + e.kind + " in " + code(e.source + ":" + e.line) +
+    (e.inferredFrom ? " · inferred from " + code(e.inferredFrom) : ""));
   const diagram = moduleDiagram(graph);
   if (diagram) parts.push("**Selected imports** · Arrows point from importer to dependency.\n\n" + diagram);
   list("Packages and services", graph.services, e => code(e.name) + " · " + e.kind + " in " + at(e));

@@ -1,6 +1,6 @@
 {
   "name": "braindrop",
-  "version": "2.1.0",
+  "version": "2.2.0",
   "description": "Map repository architecture, inspect dependency licenses and share project context through PROJECT.md, a local dashboard and MCP.",
   "type": "module",
   "bin": {

@@ -5,7 +5,7 @@
 ![Node 20 or newer](https://img.shields.io/badge/node-20%2B-276749)
 ![MIT license](https://img.shields.io/badge/license-MIT-205d8b)
 
-**Give a new contributor or coding agent a map of your repository.** Braindrop traces imports, identifies entry points, finds related tests and writes a shared [PROJECT.md](PROJECT.md). Run it locally with Node.js 20 or newer. No build step, account or runtime dependencies are required.
+**Explore a repository without an AI model or API key.** Braindrop traces imports, identifies entry points, finds related tests and writes a shared [PROJECT.md](PROJECT.md). Run it locally with Node.js 20 or newer. No build step, account or runtime dependencies are required.
 
 [Workflow diagrams](docs/WORKFLOWS.md) · [Implementation checklist](docs/PLAN.md) · [Example report](PROJECT.md)
 
@@ -18,7 +18,7 @@ npx braindrop@2.0.0 --offline
 npx braindrop@2.0.0 serve --deep
 ```
 
-To try the 2.1 preview from this checkout, run the CLI directly. The commands pinned to 2.0.0 above use the published release.
+To try the 2.2 preview from this checkout, run the CLI directly. The commands pinned to 2.0.0 above use the published release.
 
 ```sh
 node src/index.js --offline
@@ -27,24 +27,49 @@ node src/index.js --write --deep --offline
 node src/index.js serve --deep
 ```
 
-Open the printed loopback URL. In the 2.1 preview, **Overview** shows unresolved imports, circular groups, license verdicts, environment gaps and report freshness. Select a card to review the findings. Use **Graph** to search, zoom and pan, then **Inspect module** to see callers, imports, affected tests and import locations. Stop the server with Ctrl+C.
+Open the printed loopback URL. In the 2.2 preview, **Overview** shows unresolved imports, circular groups, license verdicts, environment gaps and report freshness. Select a card to review the findings. Use **Graph** to search, zoom and pan, then **Inspect module** to see callers, imports, affected tests and import locations. Stop the server with Ctrl+C.
 
 For repositories with a recognized GitHub origin, source links open the committed version at the scanned HEAD. Uncommitted edits can shift line numbers, and unpushed files may be unavailable on GitHub. With other remotes, module references stay in the local explorer. The server has no file-reading route.
 
-### Explain the architecture locally
+### Explore another project without AI
 
-Run LM Studio with a model loaded. From this checkout, try the following commands with the target directory and model ID of your choice.
+From this checkout, replace the example directories with your own.
+
+```sh
+node src/index.js serve ../web-app ../api --deep --offline
+node src/index.js explain ../web-app
+node src/index.js explain ../web-app --file src/index.js
+node src/index.js export ../web-app --deep --output web-app.html
+```
+
+- **Switch repository** changes the active project. **Add folder** opens the desktop folder chooser on the computer running Braindrop. A session accepts up to eight projects. On a headless computer, pass directories at startup. Linux uses Zenity or KDialog, macOS uses its native dialog and Windows uses PowerShell with Windows Forms.
+- **Overview** includes a reading guide, entry points and a health score. Expand the score to see every deduction. The guide uses manifest declarations, import locations and routes. It can trace a declared TypeScript build output back to a unique source when `tsconfig.json` specifies both `rootDir` and `outDir`.
+- **Code review** highlights large files and complex functions, links to the evidence and lists possible unused JavaScript and TypeScript code. Review suggestions before removing anything. [See the scoring rules and coverage limits](docs/WORKFLOWS.md#8-interpret-a-health-score).
+- **Export HTML** downloads the selected scan as an interactive file. The CLI writes `braindrop-report.html` in the current directory unless you specify `--output`. Existing files require `--force`. Open the saved HTML in a browser without Node, a server or an internet connection. It includes repository metadata, paths, environment variable names and source links. It excludes other projects, project notes, source bodies, script bodies, environment values and model responses. Review the file before sharing it. Following a GitHub link uses the network.
+
+### Scan a public GitHub repository
+
+```sh
+node src/index.js https://github.com/AliDadfar09/braindrop
+node src/index.js serve https://github.com/AliDadfar09/braindrop --deep
+node src/index.js export https://github.com/AliDadfar09/braindrop --output braindrop.html
+```
+
+Git downloads a temporary checkout of the latest default-branch commit. Project scripts, dependency installation and submodule downloads are skipped. History is limited to one commit. The CLI removes the checkout after the command finishes or the dashboard stops. A URL requires network access and an installed Git client. Use a local copy for private repositories, other hosts, `--offline` or `--write`. URL scans use local audit evidence after checkout. Missing metadata can yield unknown verdicts.
+
+### Optional LM Studio explanations
+
+`explain` uses static analysis by default and leaves `PROJECT.md` untouched. To add a local model, start LM Studio and opt in with `--llm` or an explicit model setting. With a single available model you can omit `--model` when using `--llm`.
 
 ```sh
 node src/index.js explain . --preview-prompt
-node src/index.js explain . --model MODEL_ID
-node src/index.js explain . --file src/lib/project.js --model MODEL_ID
+node src/index.js explain . --llm --model MODEL_ID
 node src/index.js serve . --deep --llm --model MODEL_ID
 ```
 
-`explain` works offline and leaves `PROJECT.md` untouched. It sends a bounded selection of project metadata, paths, import locations and change impact to loopback LM Studio. Preview the same prompt with `--preview-prompt`. Omit `--model` when exactly one model is available. In the dashboard, only clicking **Explain with LM Studio** starts inference. Check generated claims against the cited locations. Read the [graph and explanation workflow](docs/WORKFLOWS.md#6-explore-a-repository-and-explain-a-module) for limits and controls.
+In the dashboard, only clicking **Explain with LM Studio** starts inference. Check generated claims against the cited locations. [Read the graph and explanation workflow](docs/WORKFLOWS.md#6-explore-a-repository-and-explain-a-module).
 
-To inspect a different project, pass its directory as the final argument. Use `node src/index.js --help` for the full command list. Examples below use the `braindrop` executable provided by a local install such as `npm link`.
+To inspect a different project, pass its directory after the command. Use `node src/index.js --help` for the full command list. Examples below use the executable provided by a local install such as `npm link`.
 
 ## How a scan works
 
@@ -96,7 +121,7 @@ See [the workflow guide](docs/WORKFLOWS.md) for the audit decision tree, the cha
 
 ## Audit dependencies in CI
 
-The 2.1 preview recognizes MPL-2.0 as file-level copyleft with a `watch` verdict. The terminal, dashboard and generated report group matching optional npm platform builds under their parent. Expand the package in **Licenses** to inspect the names. The JSON audit keeps every version, and the policy checks use the full set. Overview uses `auditCoverage.summary` so a direct dependency with a matching lockfile version counts once.
+The 2.2 preview recognizes MPL-2.0 as file-level copyleft with a `watch` verdict. The terminal, dashboard and generated report group matching optional npm platform builds under their parent. Expand the package in **Licenses** to inspect the names. The JSON audit keeps every version, and the policy checks use the full set. Overview uses `auditCoverage.summary` so a direct dependency with a matching lockfile version counts once.
 
 ```sh
 braindrop --deep --strict --fail-unknown --json > braindrop-report.json

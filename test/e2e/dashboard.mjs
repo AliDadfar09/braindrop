@@ -2,15 +2,61 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
-import { mkdir } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
+import { tmpdir } from "node:os";
 import { resolve } from "node:path";
 import { createInterface } from "node:readline";
+import { pathToFileURL } from "node:url";
 
 const { ARTIFACT_DIR, BRAINDROP_CLI = "src/index.js", PLAYWRIGHT_DIR } = process.env;
 assert.ok(PLAYWRIGHT_DIR && ARTIFACT_DIR, "Set PLAYWRIGHT_DIR and ARTIFACT_DIR");
 const { chromium } = createRequire(resolve(PLAYWRIGHT_DIR, "package.json"))("playwright");
 await mkdir(ARTIFACT_DIR, { recursive: true });
+
+const work = await mkdtemp(resolve(tmpdir(), "bd-dashboard-"));
+const fixture = resolve(work, "switch-project");
+const marker = "excluded-env-value-for-dashboard-test";
+
+async function createFixture() {
+  await mkdir(fixture);
+  // Exercise the Add folder button without creating a GUI dialog on the CI runner.
+  // Only the spawned test process sees this test double for the desktop picker.
+  if (process.platform === "linux") {
+    await writeFile(resolve(work, "zenity"), '#!/bin/sh\nprintf "%s\\n" "$PICKED_FOLDER"\n', { mode: 0o700 });
+  }
+  await writeFile(resolve(fixture, "package.json"), JSON.stringify({ name: "switch-project", main: "start.js" }));
+  await writeFile(resolve(fixture, "start.js"), 'import { add } from "./math.js";\nadd(1, 2);\n');
+  await writeFile(resolve(fixture, "math.js"), "export const add = (a, b) => a + b;\nexport const unusedValue = 42;\n");
+  await writeFile(resolve(fixture, "detached.js"), "export const detached = 1;\n");
+  await writeFile(resolve(fixture, ".env"), "DEMO_SECRET=" + marker + "\n");
+}
+
+async function checkScore(page) {
+  const score = page.locator(".score");
+  await score.locator("summary").click();
+  const deductions = await score.locator(".deduction .badge").allTextContents();
+  assert.ok(deductions.length > 0);
+  const formulas = await score.locator(".deduction small").allTextContents();
+  assert.equal(formulas.length, deductions.length);
+  assert.ok(formulas.every(detail => detail.includes("×")));
+  const total = deductions.reduce((sum, text) => {
+    assert.match(text, /^(?:−\d+|0)$/);
+    return sum + Number(text.replace("−", ""));
+  }, 0);
+  assert.equal(await score.locator(".score-value").textContent(), 100 - total + "/100");
+}
+
+async function checkFilter(page, heading, term) {
+  const sheet = page.locator(".sheet").filter({ has: page.getByRole("heading", { name: heading, exact: true }) });
+  const input = sheet.getByRole("searchbox");
+  await input.fill("no-such-module-in-this-test");
+  assert.equal(await sheet.locator("tbody tr").count(), 0);
+  await input.fill(term);
+  const results = await sheet.locator("tbody tr").allTextContents();
+  assert.ok(results.length && results.every(text => text.includes(term)), heading + " filter failed");
+  await input.fill("");
+}
 
 async function exercise(browser, url, name, width, height) {
   const mobile = name === "mobile";
@@ -32,8 +78,22 @@ async function exercise(browser, url, name, width, height) {
     assert.ok((await page.goto(url)).ok());
     await page.getByRole("heading", { name: "Repository health" }).waitFor();
     assert.equal(await page.locator(".health-item").count(), 4);
+    assert.ok(await page.locator(".explanation .reading").count() > 0);
+    assert.equal(await page.locator(".explain").count(), 0);
+    const repository = page.getByRole("combobox", { name: "Switch repository" });
+    assert.equal(await repository.locator("option").count(), 2);
+    assert.ok(await page.getByRole("button", { name: "Add folder" }).isVisible());
+    const original = await page.locator("#name").textContent();
     await checkLayout();
     await shot("overview-" + name);
+    await checkScore(page);
+    await checkLayout();
+    await page.locator(".score").getByRole("button", { name: /complexity/i }).click();
+    await page.getByRole("heading", { name: "Size and complexity" }).waitFor();
+    await checkFilter(page, "Size and complexity", "src/index.js");
+    await checkFilter(page, "Measured files", "src/lib/project.js");
+    await checkLayout();
+    await page.locator("#nav").getByRole("button", { name: "Overview" }).click();
     await page.getByRole("button", { name: "Explore graph" }).click();
     const graph = page.locator(".repo-viewport");
     await graph.waitFor();
@@ -79,6 +139,7 @@ async function exercise(browser, url, name, width, height) {
     await checkLayout();
 
     const views = {
+      "Code review": "Potentially unused code",
       Licenses: "Dependency licenses", "AI references": "AI references", Environment: "Environment variables",
       Knowledge: "Project knowledge", Changes: "Changes since the last write", Architecture: "Architecture evidence",
     };
@@ -99,6 +160,50 @@ async function exercise(browser, url, name, width, height) {
     assert.ok((await report).ok());
     await page.locator("#reload:enabled").waitFor();
     await checkLayout();
+
+    if (process.platform === "linux") {
+      await page.getByRole("button", { name: "Add folder" }).click();
+    } else {
+      await repository.selectOption("1");
+    }
+    await page.getByRole("heading", { name: "switch-project", exact: true }).waitFor();
+    assert.equal(await page.locator("#nav [aria-current=true]").textContent(), "Overview");
+    assert.match(await page.locator(".explanation").textContent(), /start\.js/);
+    await checkScore(page);
+    await page.locator("#nav").getByRole("button", { name: "Code review" }).click();
+    await checkFilter(page, "Potentially unused code", "detached.js");
+    await checkFilter(page, "Potentially unused code", "unusedValue");
+    await checkLayout();
+    const [download] = await Promise.all([
+      page.waitForEvent("download"),
+      page.getByRole("link", { name: /Export HTML/ }).click(),
+    ]);
+    const path = resolve(work, name + ".html");
+    await download.saveAs(path);
+    const html = await readFile(path, "utf8");
+    assert.ok(html.includes("switch-project") && !html.includes(marker) && !html.includes(fixture));
+    assert.ok(!html.includes("src/lib/project.js"), "Snapshot included the first repository");
+    await repository.selectOption("0");
+    await page.getByRole("heading", { name: original, exact: true }).waitFor();
+    assert.equal(await page.locator("#nav [aria-current=true]").textContent(), "Overview");
+    await checkLayout();
+
+    await repository.selectOption("1");
+    await page.getByRole("heading", { name: "switch-project", exact: true }).waitFor();
+    assert.equal(await repository.locator("option").count(), 2);
+    const requests = [];
+    page.on("request", req => { if (/^https?:/.test(req.url())) requests.push(req.url()); });
+    await page.context().setOffline(true);
+    await page.goto(pathToFileURL(path).href);
+    await page.getByRole("heading", { name: "switch-project", exact: true }).waitFor();
+    assert.equal(await page.locator("#status").textContent(), "Offline snapshot");
+    assert.equal(await page.locator("#reload, #projects").filter({ visible: true }).count(), 0);
+    await page.getByRole("button", { name: "Explore graph" }).click();
+    assert.equal(await page.locator(".repo-node").count(), 3);
+    await page.getByRole("button", { name: "Inspect module", exact: true }).click();
+    assert.equal(await page.locator(".panel h2").textContent(), "start.js");
+    await checkLayout();
+    assert.deepEqual(requests, []);
     assert.deepEqual(errors, []);
     console.log(name + " dashboard passed at " + width + "x" + height);
   } catch (error) {
@@ -109,19 +214,22 @@ async function exercise(browser, url, name, width, height) {
   }
 }
 
-const server = spawn(process.execPath, [resolve(BRAINDROP_CLI), "serve", "--deep", "--port", "0"], {
-  stdio: ["ignore", "pipe", "inherit"],
-});
-const lines = createInterface({ input: server.stdout });
-let browser;
+let browser, server, lines;
 try {
+  await createFixture();
+  server = spawn(process.execPath, [resolve(BRAINDROP_CLI), "serve", ".", fixture, "--deep", "--port", "0"], {
+    stdio: ["ignore", "pipe", "inherit"],
+    env: process.platform === "linux" ? { ...process.env, PATH: work + ":" + process.env.PATH, PICKED_FOLDER: fixture } : process.env,
+  });
+  lines = createInterface({ input: server.stdout });
   const [url] = await once(lines, "line", { signal: AbortSignal.timeout(15_000) });
   assert.match(url, /^http:\/\/127\.0\.0\.1:\d+$/);
   browser = await chromium.launch();
   await exercise(browser, url, "desktop", 1440, 960);
   await exercise(browser, url, "mobile", 390, 844);
 } finally {
-  lines.close();
-  server.kill();
+  lines?.close();
+  server?.kill();
   await browser?.close();
+  await rm(work, { recursive: true, force: true });
 }
