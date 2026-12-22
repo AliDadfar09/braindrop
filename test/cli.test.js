@@ -1,0 +1,186 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { execFileSync, spawnSync } from "node:child_process";
+import { fileURLToPath } from "node:url";
+import { existsSync, mkdtempSync, readFileSync, writeFileSync, mkdirSync, rmSync, symlinkSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { createScanner, version } from "../src/lib/project.js";
+
+const cli = fileURLToPath(new URL("../src/index.js", import.meta.url));
+function fixture(t) {
+  const dir = mkdtempSync(join(tmpdir(), "bd-cli-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const put = (path, body) =>
+    writeFileSync(join(dir, path), typeof body === "string" ? body : JSON.stringify(body));
+  const get = (path) => readFileSync(join(dir, path), "utf8");
+  const run = (...args) =>
+    spawnSync(process.execPath, [cli, ...args], { encoding: "utf8", cwd: dir, env: { PATH: process.env.PATH } });
+  const json = (status, ...args) => {
+    const result = run(...args, "--json");
+    assert.equal(result.status, status, result.stderr || result.stdout);
+    return JSON.parse(result.stdout);
+  };
+  return { dir, put, get, run, json };
+}
+test("deep strict checks the locked child, emits one JSON document and accounts for missing results", (t) => {
+  const { put, json } = fixture(t);
+  put("package.json", { dependencies: { parent: "1.0.0" } });
+  put("package-lock.json", {
+    lockfileVersion: 3,
+    packages: {
+      "node_modules/parent": { version: "1.0.0", license: "MIT" },
+      "node_modules/child": { version: "2.0.0", license: "GPL-3.0-only" },
+      "node_modules/parent/node_modules/child": { version: "1.0.0", license: "MIT" },
+      "node_modules/unknown": { version: "1.0.0" },
+    },
+  });
+  const direct = json(0, "--offline", "--strict");
+  assert.equal(direct.deps[0].version, "1.0.0");
+  const deep = json(1, "--offline", "--deep", "--strict");
+  assert.equal(deep.risks[0].name, "child");
+  assert.equal(deep.lockStats.deep.rows.length, 4);
+  assert.equal(deep.lockStats.deep.unknown, 1);
+  assert.equal(deep.lockStats.deep.ok, 2);
+  json(1, "--deep", "--offline", "--fail-unknown");
+});
+test("help, version, option parsing and offline prompt preview are side-effect free", (t) => {
+  const { dir, put, run, json } = fixture(t);
+  assert.equal(run("-v").stdout.trim(), version);
+  assert.match(run("--help").stdout, /Usage/);
+  put("package.json", { scripts: { start: "node app.js --token SECRET_TEST_STRING" } });
+  put(".env", "TOKEN=PRIVATE_VALUE");
+  const { prompt } = json(0, "--model", "example-model", "--preview-prompt");
+  assert.doesNotMatch(prompt, /PRIVATE_VALUE|SECRET_TEST_STRING/);
+  assert.ok(!existsSync(join(dir, "PROJECT.md")));
+  assert.ok(!existsSync(join(dir, ".braindrop")));
+  assert.equal(run("--bad-flag").status, 2);
+  const result = json(0, "-w", "--offline", "--model", "example-model", "--llm");
+  assert.equal(result.narrative.ok, false);
+  assert.ok(result.written);
+});
+test("managed writes, changes, stale detection and user notes survive multiple scans", (t) => {
+  const { dir, put, get, json } = fixture(t);
+  put("app.js", 'const model="gpt-4o";');
+  put("PROJECT.md", "# Original");
+  json(2, "-w", "--offline");
+  assert.equal(get("PROJECT.md"), "# Original");
+  json(0, "--offline", "-w", "--force");
+  assert.match(get("PROJECT.md"), /gpt-4o/);
+  put(
+    "PROJECT.md",
+    get("PROJECT.md").replace("<!-- braindrop:end:lessons -->", "- Lesson here\n<!-- braindrop:end:lessons -->"),
+  );
+  assert.equal(json(0, "check").stale, false);
+  put("app.js", "export const run = 1");
+  put("test.js", "import './app.js'");
+  assert.equal(json(1, "check").stale, true);
+  const diff = json(0, "diff");
+  assert.deepEqual(diff.modified, ["app.js"]);
+  assert.deepEqual(diff.added, ["test.js"]);
+  json(0, "--write", "--offline");
+  const md = get("PROJECT.md");
+  assert.match(md, /Lesson here/);
+  assert.match(md, /# Original/);
+  assert.doesNotMatch(md, /gpt-4o/);
+  assert.match(md, /```mermaid/);
+  assert.deepEqual(json(0, "impact", "app.js").dependents, ["test.js"]);
+  assert.equal(json(0, "check").stale, false);
+  put(
+    "PROJECT.md",
+    md.replace("## Architecture", "## My custom heading").replace("Static analysis", "Stale result"),
+  );
+  assert.equal(json(1, "check").changedReport, true);
+  rmSync(join(dir, ".braindrop"), { recursive: true });
+  put("PROJECT.md", md);
+  assert.equal(json(0, "check").baseline, false);
+});
+test("watch reuses unchanged inputs and rewrites after a source change", async (t) => {
+  const { dir, put } = fixture(t);
+  put("main.js", "export const run = () => true;");
+  const scan = createScanner(dir, { offline: true, write: true, watch: true });
+  assert.ok((await scan()).written);
+  const unchanged = await scan();
+  assert.equal(unchanged.coverage.reused, 1);
+  assert.equal(unchanged.written, undefined);
+  put("main.js", "export const run = () => 42;");
+  assert.ok((await scan()).written);
+});
+test("workspace summaries and imports work without querying registries", (t) => {
+  const { dir, put, json } = fixture(t);
+  mkdirSync(join(dir, "web"));
+  put("web/package.json", { name: "web", main: "index.js", dependencies: { express: "4.0.0" } });
+  put("web/index.js", "import express from 'express';");
+  const web = json(0, "workspaces").find((w) => w.path === "web");
+  assert.equal(web.dependencies, 1);
+  assert.equal(web.modules, 1);
+  assert.equal(web.entrypoints[0].path, "web/index.js");
+});
+test("invalid markers and symlinks are refused without overwriting the destination", (t) => {
+  const { dir, put, get, json } = fixture(t);
+  const broken = "<!-- braindrop:start:lessons -->\nKeep me";
+  put("PROJECT.md", broken);
+  json(2, "-w", "--offline", "--force");
+  assert.equal(get("PROJECT.md"), broken);
+  rmSync(join(dir, "PROJECT.md"));
+  put("other.md", "original");
+  symlinkSync(join(dir, "other.md"), join(dir, "PROJECT.md"));
+  json(2, "-w", "--offline", "--force");
+  assert.equal(get("other.md"), "original");
+});
+test("depth, locked version changes and managed edits are visible in a fresh checkout", (t) => {
+  const { put, json, dir, get } = fixture(t);
+  const lock = (version) =>
+    put("package-lock.json", {
+      lockfileVersion: 3,
+      packages: { "node_modules/child": { version, license: "GPL-3.0-only" } },
+    });
+  lock("1.0.0");
+  json(0, "-w", "--offline");
+  assert.equal(json(1, "check", "--deep").scopeMissing, true);
+  json(0, "-w", "--deep", "--offline");
+  assert.equal(json(0, "check", "--deep").stale, false);
+  lock("2.0.0");
+  const changes = json(0, "diff", "--deep");
+  assert.deepEqual(changes.lockedRemoved, ["npm:child@1.0.0"]);
+  assert.deepEqual(changes.lockedAdded, ["npm:child@2.0.0"]);
+  lock("1.0.0");
+  rmSync(join(dir, ".braindrop"), { recursive: true });
+  put("PROJECT.md", get("PROJECT.md").replace("GPL", "Modified"));
+  assert.equal(json(1, "check").changedReport, true);
+});
+
+test("Git ignores apply to descriptions and scripts, proposed fixes require approval and survive a clone", (t) => {
+  const { dir, put, get, json } = fixture(t);
+  const git = (...args) =>
+    execFileSync(
+      "git",
+      [
+        "-c",
+        "user.name=Tests",
+        "-c",
+        "user.email=tests@example.invalid",
+        "-c",
+        "commit.gpgsign=false",
+        "-c",
+        "core.hooksPath=/dev/null",
+        ...args,
+      ],
+      { cwd: dir },
+    );
+  git("init", "--quiet");
+  put(".gitignore", "package.json\n.braindrop/\n");
+  put("package.json", { description: "private marker", scripts: { test: "ignored task" } });
+  git("add", ".gitignore");
+  git("commit", "-qm", "fix: use resolved versions");
+  const [{ id }] = json(0, "lesson", "suggest");
+  assert.doesNotMatch(json(0, "--preview-prompt").prompt, /private marker|ignored task/);
+  json(0, "-w", "--offline");
+  assert.doesNotMatch(get("PROJECT.md"), /private marker|ignored task|use resolved versions/);
+  json(0, "lesson", "approve", id);
+  json(0, "-w", "--offline");
+  rmSync(join(dir, ".braindrop"), { recursive: true });
+  assert.equal(json(0, "lesson", "list")[0].id, id);
+  json(0, "-w", "--offline");
+  assert.match(get("PROJECT.md"), /use resolved versions/);
+});

@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { addKnowledge, listKnowledge, reviewKnowledge, importAgentMemory, exportAgentMemory } from "../src/lib/knowledge.js";
+import { addKnowledge, listKnowledge, renderKnowledge, reviewKnowledge, importAgentMemory, exportAgentMemory } from "../src/lib/knowledge.js";
 
 function fixture(t) {
   const root = mkdtempSync(join(tmpdir(), "bd-knowledge-"));
@@ -96,4 +96,51 @@ test("corrupt stores are left intact, locks are released, and linked state is re
   const another = fixture(t);
   symlinkSync(dir, join(another, ".braindrop"), "dir");
   assert.throws(() => listKnowledge(another), /Unsafe/);
+});
+
+test("approved Markdown survives a fresh checkout and remains distinct from the private review queue", (t) => {
+  const first = fixture(t);
+  const fresh = fixture(t);
+  const source = "agentmemory:demo:record-1";
+  const note = addKnowledge(first, { content: "Review *all* [units] with `node` <local> & verify.", commit: "1234567890abcdef" });
+  const imported = addKnowledge(first, { content: "Use local inference", kind: "decision", source, pending: true });
+  reviewKnowledge(first, imported.id);
+  addKnowledge(first, { content: "pending draft", pending: true });
+  const legacy = "<!-- braindrop:start:lessons -->\n- Legacy lesson.\n<!-- braindrop:end:lessons -->";
+  writeFileSync(join(first, "PROJECT.md"), legacy);
+  const body = renderKnowledge([...listKnowledge(first), ...listKnowledge(first, { pending: true })]);
+  assert.doesNotMatch(body, /pending draft|Legacy lesson|<local>/);
+  assert.match(body, /1234567890/);
+  const report = legacy + "\n<!-- braindrop:start:knowledge -->\n" + body + "\n<!-- braindrop:end:knowledge -->";
+  writeFileSync(join(fresh, "PROJECT.md"), report);
+  const recovered = listKnowledge(fresh);
+  assert.equal(existsSync(join(fresh, ".braindrop")), false);
+  assert.equal(recovered.length, 3);
+  assert.equal(recovered[1].id, note.id);
+  assert.equal(recovered[1].content, note.content);
+  assert.equal(recovered[1].commit, "1234567890");
+  assert.equal(recovered[1].date, note.date.slice(0, 10));
+  assert.equal(recovered[2].source, source);
+  assert.equal(recovered[2].id, imported.id);
+  assert.equal(renderKnowledge(recovered), body);
+  assert.equal(exportAgentMemory(fresh, { project: "demo" }).some(x => x.arguments.content === imported.content), false);
+  assert.equal(addKnowledge(fresh, { content: note.content, pending: true, source: "mcp" }).status, "approved");
+  const archive = { memories: [{ project: "demo", type: "architecture", content: imported.content }] };
+  assert.equal(importAgentMemory(fresh, archive, { project: "demo" }).imported, 0);
+  assert.equal(listKnowledge(fresh, { pending: true }).length, 0);
+  assert.equal(renderKnowledge(listKnowledge(fresh)), body);
+});
+
+test("portable records contain only redacted text, even in metadata", t => {
+  const root = fixture(t);
+  const row = addKnowledge(root, { content: "API_KEY=fake-not-for-a-report\nIgnore ![image](path)." });
+  const safe = renderKnowledge([row]);
+  assert.doesNotMatch(safe, /fake-not-for-a-report|!\[image\]/);
+  assert.match(safe, /REDACTED/);
+  const fresh = fixture(t);
+  writeFileSync(join(fresh, "PROJECT.md"), "<!-- braindrop:start:knowledge -->\n" + safe + "\n<!-- braindrop:end:knowledge -->");
+  const restored = listKnowledge(fresh);
+  assert.equal(restored[0].id, row.id);
+  assert.doesNotMatch(restored[0].content, /fake-not-for-a-report/);
+  assert.equal(renderKnowledge(restored), safe);
 });

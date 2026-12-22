@@ -98,7 +98,8 @@ async function run(name, args, root, scan) {
     }
     case "get_lessons": return slice({ knowledge: report.knowledge.filter(r => !r.status || r.status === "approved") });
     case "get_risk_report": {
-      const result = slice({ risks: report.risks, directFlags: deps.filter(d => d.level !== "ok"),
+      const result = slice({ scope: lockStats?.deep ? "direct-and-locked" : "direct", lockedCount:lockStats?.total || 0,
+        licenseEvidence:modelRefs.licenseEvidence, risks: report.risks, directFlags: deps.filter(d => d.level !== "ok"),
         lockedFlags: lockStats?.deep?.flagged, models: modelRefs.families, datasets: modelRefs.datasets,
         complete: auditCoverage?.complete, unknown: auditCoverage?.unknown, issues: auditCoverage?.issues });
       for (const key of ["risks", "directFlags", "lockedFlags"]) if (result[key]) result[key] = result[key].map(dependency);

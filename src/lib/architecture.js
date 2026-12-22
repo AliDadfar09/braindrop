@@ -3,6 +3,10 @@
 import { posix as path } from "node:path";
 import { analyzeSource } from "./graph-source.js";
 
+// The scanner reuses file identities between watch ticks. Parsed literals can be
+// reused, but resolution must run again if a different module appeared or moved.
+const parsedFiles = new WeakMap();
+
 const JS_EXT = [".js", ".ts", ".tsx", ".jsx", ".mjs", ".mts", ".cjs", ".cts"];
 const LANGUAGE = new Map([
   ...JS_EXT.map(ext => [ext, ext.includes("t") ? "TypeScript" : "JavaScript"]),
@@ -74,6 +78,18 @@ function readCompose(file, graph) {
 
 function registerProject(file, graph, nodes, packages, goModules) {
   const source = file.path, dir = path.dirname(source), base = path.basename(source);
+  if (/\.html$/i.test(base)) {
+    const clean = file.text.replace(/<!--[\s\S]*?-->/g, comment => comment.replace(/[^\n]/g, " "));
+    const script = /<script\b[^>]*?\ssrc\s*=\s*["']((?!\/)[\w@./-]+\.[cm]?[jt]sx?)["']/gi;
+    let line = 1, offset = 0;
+    for (const match of clean.matchAll(script)) {
+      line += clean.slice(offset, match.index).split("\n").length - 1;
+      offset = match.index;
+      const target = path.join(dir, match[1]);
+      if (nodes.has(target)) graph.entrypoints.push({ path: target, source, line, kind: "HTML script" });
+    }
+    return;
+  }
   if (!/^(?:package\.json|go\.mod|pyproject\.toml|Cargo\.toml|(?:docker-)?compose(?:\.[\w-]+)?\.ya?ml|Dockerfile(?:\..+)?)$/i.test(base)) return;
   const lines = file.text.split(/\r?\n/);
   const lineFor = term => Math.max(1, lines.findIndex(l => l.includes(term)) + 1);
@@ -200,11 +216,13 @@ export function buildArchitecture(root, files) {
     const from = file.path, node = nodes.get(from);
     if (!node) continue;
     const directory = path.dirname(from), test = node.scope === "test";
-    const parsed = analyzeSource(file.text, node.language);
+    const parsed = parsedFiles.get(file) ?? analyzeSource(file.text, node.language);
+    parsedFiles.set(file, parsed);
     node.exports = parsed.exports;
     if (!test) {
       for (const route of parsed.routes) graph.routes.push({ path: from, ...route });
-      if (path.basename(from) === "__main__.py") parsed.starts.push({ line: 1, kind: "Python module entry" });
+      if (path.basename(from) === "__main__.py")
+        graph.entrypoints.push({ path: from, source: from, line: 1, kind: "Python module entry" });
       for (const start of parsed.starts) graph.entrypoints.push({ path: from, source: from, ...start });
     }
     const links = new Set(), signals = new Set();
@@ -213,6 +231,7 @@ export function buildArchitecture(root, files) {
       const packageName = id.split("/").slice(0, id.startsWith("@") ? 2 : 1).join("/");
       if (node.language === "Python") {
         resolved = findPy(id, members, directory, nodes);
+        if (members.length && path.basename(from) === "__init__.py") resolved = resolved.filter(p => p !== from);
       } else if (node.language === "Go") {
         let mod = id;
         while (!goModules.has(mod) && mod.includes("/")) mod = mod.slice(0, mod.lastIndexOf("/"));

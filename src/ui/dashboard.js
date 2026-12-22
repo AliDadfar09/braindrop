@@ -226,7 +226,7 @@ function envView() {
 function changesView() {
   const c = data.changes;
   const kinds = {added:"Added",modified:"Modified",removed:"Removed",dependenciesAdded:"New dependency",
-    dependenciesRemoved:"Removed dependency",risksAdded:"New risk",risksRemoved:"Resolved risk"};
+    dependenciesRemoved:"Removed dependency",lockedAdded:"New locked version",lockedRemoved:"Removed locked version",risksAdded:"New risk",risksRemoved:"Resolved risk"};
   const changes = Object.entries(kinds).flatMap(([key, title]) => (c[key] ?? []).map(value => [title, value]));
   const compare = table("Changes since the last write", ["Change", "File or dependency"], changes,
     c.baseline ? "No file or dependency changes detected." : "Run braindrop --write to save a baseline.",

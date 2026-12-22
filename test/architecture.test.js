@@ -167,3 +167,21 @@ test("long chains and self-imports terminate, with no recursion on graph depth",
   assert.deepEqual(g.cycles, [["0.js"]]);
   assert.equal(analyzeImpact(g, "0.js").affected.length, 2399);
 });
+
+test("new files resolve cached modules without duplicate entry points or package self-imports", () => {
+  const initial = [
+    file("web/index.html", '<!-- <script src="gone.js"></script> -->\n<script src="./start.js" defer></script>'),
+    file("web/start.js", 'import "./later";'),
+    file("web/gone.js", ""),
+    file("app/__main__.py", "from . import task"),
+    file("app/__init__.py", "from . import task"),
+    file("app/task.py", "pass"),
+  ];
+  const before = graphOf(...initial);
+  const after = graphOf(...initial, file("web/later.js", "export const ready = true;"));
+  assert.equal(before.unresolved.length, 1);
+  assert.equal(after.unresolved.length, 0);
+  assert.deepEqual(after.entrypoints, before.entrypoints);
+  assert.deepEqual(after.entrypoints.map(e => [e.path, e.line]), [["web/start.js", 2], ["app/__main__.py", 1]]);
+  assert.deepEqual(after.cycles, []);
+});

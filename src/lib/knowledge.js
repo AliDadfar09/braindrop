@@ -4,6 +4,7 @@ import { lstatSync, mkdirSync, readFileSync, writeFileSync, renameSync, rmSync }
 import { join } from "node:path";
 import { execFileSync } from "node:child_process";
 import { randomUUID, createHash } from "node:crypto";
+import { redactSecrets } from "./llm.js";
 
 const MAX_STORE = 8_000_000;
 const validKind = (kind) => kind === "decision" || kind === "lesson";
@@ -61,8 +62,7 @@ function update(root, edit) {
   }
 }
 
-function legacyLessons(root) {
-  const md = readText(join(root, "PROJECT.md"));
+function legacyLessons(md) {
   const lessons = md?.match(/<!-- braindrop:start:lessons -->([\s\S]*?)<!-- braindrop:end:lessons -->/)?.[1];
   if (!lessons) return [];
   const rows = [];
@@ -75,11 +75,51 @@ function legacyLessons(root) {
   return rows;
 }
 
+// PROJECT.md is the portable copy of approved notes. Keep only a stable ID
+// beside the visible, redacted text. Never hide raw private content in metadata.
+const inline = text => redactSecrets(text).replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;")
+  .replace(/[\\`*\[\]!|]/g, "\\$&");
+const unescapeInline = text => text.replace(/\\([\\`*\[\]!|])/g, "$1")
+  .replaceAll("&lt;", "<").replaceAll("&gt;", ">").replaceAll("&amp;", "&");
+
+export function renderKnowledge(records = []) {
+  const lines = [];
+  for (const row of records) {
+    if (row.status !== "approved" || row.source === "PROJECT.md" || !validKind(row.kind)) continue;
+    const id = /^[a-f0-9]{16}$/.test(row.id) ? row.id : digest(row.kind, row.content);
+    const date = /^\d{4}-\d{2}-\d{2}/.exec(row.date)?.[0] || "—";
+    const commit = /^[0-9a-f]{7,64}$/i.test(row.commit) ? " · `" + row.commit.slice(0, 10) + "`" : "";
+    const source = redactSecrets(row.source).replace(/[`<>]/g, "_").slice(0, 256);
+    lines.push("- **" + row.kind + "** · `" + date + "` · `" + source + "`" + commit +
+      " — " + inline(row.content) + " <!-- knowledge-id:" + id + " -->");
+  }
+  return lines.join("\n") || "No approved records. Use `braindrop lesson add` or append a note in Lessons.";
+}
+
+function publishedKnowledge(md) {
+  const block = md?.match(/<!-- braindrop:start:knowledge -->([\s\S]*?)<!-- braindrop:end:knowledge -->/)?.[1];
+  if (!block) return [];
+  const rows = [];
+  for (const line of block.split(/\r?\n/)) {
+    // Also read the original report format, which had no identity marker.
+    const m = /^- \*\*(lesson|decision)\*\* · `(\d{4}-\d{2}-\d{2}|—)` · `([^`<>]{1,256})`(?: · `([0-9a-f]{7,64})`)? — (.+?)(?: <!-- knowledge-id:([0-9a-f]{16}) -->)?$/i.exec(line);
+    if (!m) continue;
+    const [, kind, date, source, commit, text, marker] = m;
+    const content = marker ? unescapeInline(text) : text;
+    if (!validKind(kind) || !content.trim() || content.length > 4000 || /<!--\s*braindrop:|\x00/i.test(content)) continue;
+    rows.push({ id: marker || digest(kind, content), kind, content, source, date: date === "—" ? null : date,
+      commit: commit || null, status: "approved" });
+  }
+  return rows;
+}
+
 export function listKnowledge(root, { pending = false } = {}) {
-  const rows = load(directory(root)).filter((r) => r.status === (pending ? "pending" : "approved"));
-  if (pending) return rows;
-  const all = [...legacyLessons(root), ...rows];
-  return [...new Map(all.map((r) => [r.id, r])).values()];
+  const local = load(directory(root));
+  if (pending) return local.filter(r => r.status === "pending");
+  const md = readText(join(root, "PROJECT.md"));
+  const all = [...legacyLessons(md), ...publishedKnowledge(md), ...local];
+  // A local review decision takes precedence over the shared copy.
+  return [...new Map(all.map(r => [r.id, r])).values()].filter(r => r.status === "approved");
 }
 
 function validateContent(content) {
@@ -96,7 +136,8 @@ export function addKnowledge(root, { kind = "lesson", content, source = "cli", p
   content = validateContent(content);
   const id = digest(kind, content);
   return update(root, (records) => {
-    const previous = records.find((item) => item.id === id);
+    const previous = records.find((item) => item.id === id) ||
+      publishedKnowledge(readText(join(root, "PROJECT.md"))).find(item => item.id === id);
     if (previous?.status === "approved" || previous && pending) return previous;
     const row = { id, kind, content, source, date: new Date().toISOString(), commit: commit ?? currentCommit(root), status: pending ? "pending" : "approved" };
     if (previous) Object.assign(previous, row);
@@ -127,7 +168,8 @@ export function importAgentMemory(root, json, { project } = {}) {
   if (!Array.isArray(json?.memories) && !Array.isArray(json?.lessons)) throw new Error("Expected AgentMemory export JSON with memories or lessons.");
   const rows = [json.memories, json.lessons].filter(Array.isArray).flat();
   return update(root, (records) => {
-    const ids = new Set(records.map((r) => r.id));
+    const published = publishedKnowledge(readText(join(root, "PROJECT.md")));
+    const ids = new Set([...records, ...published].map((r) => r.id));
     let imported = 0;
     for (const row of rows) {
       if (row?.project !== project || row.agentId || row.deleted || row.isLatest === false ||

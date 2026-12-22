@@ -1,7 +1,7 @@
 {
   "name": "braindrop",
-  "version": "1.1.0",
-  "description": "Drop a brain into any repo \u2014 one command gives every AI agent a PROJECT.md: architecture, conventions, lessons + an AI-era legal risk report.",
+  "version": "2.0.0",
+  "description": "Map repository architecture, inspect dependency licenses and share project context through PROJECT.md, a local dashboard and MCP.",
   "type": "module",
   "bin": {
     "braindrop": "./src/index.js"
@@ -34,6 +34,8 @@
   },
   "files": [
     "src",
-    "README.md"
+    "README.md",
+    "docs/WORKFLOWS.md",
+    "docs/PLAN.md"
   ]
 }
