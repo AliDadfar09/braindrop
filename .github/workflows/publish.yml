@@ -15,7 +15,7 @@ permissions:
 
 env:
   ARCHIVE: braindrop-2.0.0.tgz
-  EXPECTED_INTEGRITY: 'sha512-+SKziE7BB0SRnppGEQWsmeHLmxP3Jv27lIdUN/Cp9lRQ8zIa0m8evLC+LQUYF0ARzceW6Zhw8HshtdpN3+LGRw=='
+  EXPECTED_INTEGRITY: 'sha512-QEIFwR8rSGRHmcJDoJBy5Mq+wn6+X67CNkeTDa/fx/52EFwONt2XnNrKULL8mgpGwcAOs7rsSgqDbRX8MY5wpQ=='
 
 jobs:
   candidate:
@@ -31,6 +31,28 @@ jobs:
       - name: Check the reviewed npm archive and current registry version
         run: |
           npm pack --ignore-scripts --json > "$RUNNER_TEMP/pack.json"
+          mkdir "$RUNNER_TEMP/unpacked"
+          tar -xzpf "$ARCHIVE" -C "$RUNNER_TEMP/unpacked"
+          # Compare all paths, permissions and bytes with the clean local install.
+          node - <<'NODE'
+          const { createHash } = require('node:crypto');
+          const { readdirSync, readFileSync, lstatSync } = require('node:fs');
+          const hash = data => createHash('sha256').update(data).digest('hex');
+          process.chdir(process.env.RUNNER_TEMP + '/unpacked/package');
+          const files = [];
+          for (const path of readdirSync('.', { recursive: true }).sort()) {
+            const info = lstatSync(path);
+            if (info.isDirectory()) continue;
+            if (!info.isFile()) throw Error('Unexpected file type ' + path);
+            files.push([path, info.mode & 0o777, hash(readFileSync(path))]);
+          }
+          const digest = hash(JSON.stringify(files));
+          console.log(files.length, 'files', digest);
+          if (files.length !== 35 || digest !== 'b3531c8e97e320a28c399e8fa61b05e75a88e0dc83aea524c74a4ea6a6a26baa') {
+            console.log(files);
+            throw Error('Archive contents differ from the reviewed package');
+          }
+          NODE
           node -e 'const [p]=require(process.argv[1]); console.log(p.id,p.integrity); if(p.id!=="braindrop@2.0.0" || p.integrity!==process.env.EXPECTED_INTEGRITY) process.exit(1)' "$RUNNER_TEMP/pack.json"
           test "$(npm view braindrop dist-tags.latest)" = 1.1.0
           npm view braindrop versions --json > "$RUNNER_TEMP/versions.json"
